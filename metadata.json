@@ -1,0 +1,6 @@
+{
+  "name": "AI Language Tutor",
+  "description": "An AI-powered voice-first language tutor focusing on spoken fluency, personalized roleplays, and continuous feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

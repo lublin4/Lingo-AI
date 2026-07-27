@@ -123,6 +123,11 @@ class TutorViewModel(
     private val _selectedModel = MutableStateFlow("gemini-2.5-flash")
     val selectedModel: StateFlow<String> = _selectedModel.asStateFlow()
 
+    private val _selectedVoice = MutableStateFlow("Kore")
+    val selectedVoice: StateFlow<String> = _selectedVoice.asStateFlow()
+
+    val connectionStatus: StateFlow<com.example.data.api.ConnectionStatus> = com.example.data.api.NetworkMonitor.status
+
     fun testConnection(tempKey: String) {
         viewModelScope.launch {
             _isTestingConnection.value = true
@@ -170,6 +175,7 @@ class TutorViewModel(
         _apiKey.value = savedKey
         com.example.data.api.GeminiClient.dynamicApiKey = savedKey
         _selectedModel.value = getSavedModel()
+        _selectedVoice.value = getSavedVoice()
     }
 
     fun getSavedApiKey(): String {
@@ -193,6 +199,17 @@ class TutorViewModel(
         val sharedPref = getApplication<Application>().getSharedPreferences("lingo_prefs", android.content.Context.MODE_PRIVATE)
         sharedPref.edit().putString("gemini_model", model.trim()).apply()
         _selectedModel.value = model.trim()
+    }
+
+    fun getSavedVoice(): String {
+        val sharedPref = getApplication<Application>().getSharedPreferences("lingo_prefs", android.content.Context.MODE_PRIVATE)
+        return sharedPref.getString("selected_voice", "Kore") ?: "Kore"
+    }
+
+    fun saveVoice(voice: String) {
+        val sharedPref = getApplication<Application>().getSharedPreferences("lingo_prefs", android.content.Context.MODE_PRIVATE)
+        sharedPref.edit().putString("selected_voice", voice.trim()).apply()
+        _selectedVoice.value = voice.trim()
     }
 
     private fun ensureGoalInitialized() {
@@ -296,13 +313,57 @@ class TutorViewModel(
             val sessionId = repository.insertSession(newSession)
             _activeSession.value = newSession.copy(id = sessionId)
 
-            val profile = buildStudentLongTermProfile(currentGoal.targetLanguage)
+            var profile = buildStudentLongTermProfile(currentGoal.targetLanguage)
+            val activeStoryVal = _activeStory.value
+            if (scenarioKey.startsWith("story_") && activeStoryVal != null) {
+                profile = "$profile\n\nACTIVE STORY INFORMATION:\n" +
+                        "Story Title: ${activeStoryVal.title}\n" +
+                        "Story Content:\n${activeStoryVal.content}\n" +
+                        "Story Key Vocabulary JSON:\n${activeStoryVal.keyVocabulary}\n" +
+                        "Story Translation:\n${activeStoryVal.translation}\n"
+            }
 
             // Prompt Gemini to generate a realistic greeting / context setting dialogue turn
-            val initialPrompt = "Greet me as a native language tutor starting the scenario: '$scenarioTitle'. " +
-                    "Welcome me warmly, adopt your roleplay character if applicable, and ask an open-ended question " +
-                    "to get me talking in ${currentGoal.targetLanguage}. Keep your greeting at the CEFR level ${currentGoal.cefrLevel}. " +
-                    "IMPORTANT: Review my profile, and if I have previous sessions or mistakes, welcome me back and refer to my previous topic or previous mistake in a friendly, natural tutor voice!"
+            val initialPrompt = if (scenarioKey.startsWith("story_") && activeStoryVal != null) {
+                var customInstruction = ""
+                if (scenarioKey.contains("_sc_")) {
+                    try {
+                        val parts = scenarioKey.split("_sc_")
+                        if (parts.size > 1) {
+                            val scIdx = parts[1].toIntOrNull()
+                            if (scIdx != null) {
+                                val moshi = com.squareup.moshi.Moshi.Builder()
+                                    .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+                                    .build()
+                                val scenariosAdapter = moshi.adapter<List<com.example.data.api.StoryScenario>>(
+                                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryScenario::class.java)
+                                )
+                                val scenarios = scenariosAdapter.fromJson(activeStoryVal.scenariosJson)
+                                if (scenarios != null && scIdx in scenarios.indices) {
+                                    customInstruction = scenarios[scIdx].initialPromptInstruction
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("TutorViewModel", "Error parsing custom story scenario", e)
+                    }
+                }
+                
+                if (customInstruction.isNotBlank()) {
+                    "Greet me as a native language tutor starting a specialized discussion about the short story: '${activeStoryVal.title}'. " +
+                    "Welcome me warmly and start the conversation based on this scenario instruction: '$customInstruction'. " +
+                    "The conversation must flow naturally in ${currentGoal.targetLanguage} specifically tailored for my level (${currentGoal.cefrLevel})."
+                } else {
+                    "Greet me as a native language tutor starting to discuss the short story: '$scenarioTitle'. " +
+                    "Welcome me warmly and ask an open-ended question in ${currentGoal.targetLanguage} specifically about the beginning of the story " +
+                    "to get me talking. Also, mention that we will focus on using the story's vocabulary, and invite me to share my first impression of the characters or plot."
+                }
+            } else {
+                "Greet me as a native language tutor starting the scenario: '$scenarioTitle'. " +
+                "Welcome me warmly, adopt your roleplay character if applicable, and ask an open-ended question " +
+                "to get me talking in ${currentGoal.targetLanguage}. Keep your greeting at the CEFR level ${currentGoal.cefrLevel}. " +
+                "IMPORTANT: Review my profile, and if I have previous sessions or mistakes, welcome me back and refer to my previous topic or previous mistake in a friendly, natural tutor voice!"
+            }
 
             try {
                 val turnResponse = TutorAiService.getTutorResponse(
@@ -329,16 +390,21 @@ class TutorViewModel(
                 _latestSuggestions.value = turnResponse.suggestions ?: emptyList()
                 
                 // Save vocabulary recommendations
-                turnResponse.vocabulary?.forEach { item ->
-                    repository.insertVocabulary(
-                        Vocabulary(
-                            word = item.word,
-                            translation = item.translation,
-                            language = currentGoal.targetLanguage,
-                            sentenceContext = item.sentenceContext,
-                            masteryLevel = 0
+                val addedInBatch = mutableSetOf<String>()
+                turnResponse.vocabulary?.distinctBy { it.word.trim().lowercase() }?.forEach { item ->
+                    val cleanWord = item.word.trim().lowercase()
+                    if (!isVocabularyDuplicate(item.word, currentGoal.targetLanguage) && !addedInBatch.contains(cleanWord)) {
+                        addedInBatch.add(cleanWord)
+                        repository.insertVocabulary(
+                            Vocabulary(
+                                word = item.word,
+                                translation = item.translation,
+                                language = currentGoal.targetLanguage,
+                                sentenceContext = item.sentenceContext,
+                                masteryLevel = 0
+                            )
                         )
-                    )
+                    }
                 }
 
                 // Trigger Text-to-Speech playback of the greeting
@@ -378,7 +444,15 @@ class TutorViewModel(
             // 3. Call Tutor AI service
             try {
                 val currentGoal = repository.getGoalSync() ?: UserGoal()
-                val profile = buildStudentLongTermProfile(session.language)
+                var profile = buildStudentLongTermProfile(session.language)
+                val activeStoryVal = _activeStory.value
+                if (session.scenarioKey.startsWith("story_") && activeStoryVal != null) {
+                    profile = "$profile\n\nACTIVE STORY INFORMATION:\n" +
+                            "Story Title: ${activeStoryVal.title}\n" +
+                            "Story Content:\n${activeStoryVal.content}\n" +
+                            "Story Key Vocabulary JSON:\n${activeStoryVal.keyVocabulary}\n" +
+                            "Story Translation:\n${activeStoryVal.translation}\n"
+                }
                 val turnResponse = TutorAiService.getTutorResponse(
                     language = session.language,
                     cefrLevel = session.cefrLevel,
@@ -394,28 +468,35 @@ class TutorViewModel(
                 // 4. Update user's message locally with grammar corrections and pronunciation feedback
                 val correction = turnResponse.correction
                 if (correction != null) {
+                    val isRealCorrection = correction.isCorrected && 
+                        !correction.correctedText.isNullOrBlank() && 
+                        !isOnlyPunctuationOrQuestionMarkDifference(userText, correction.correctedText)
+
                     val updatedUserMsg = userMsg.copy(
                         id = insertedId,
-                        isCorrected = correction.isCorrected,
-                        correctedText = correction.correctedText,
-                        correctionExplanation = correction.explanation,
+                        isCorrected = isRealCorrection,
+                        correctedText = if (isRealCorrection) correction.correctedText else null,
+                        correctionExplanation = if (isRealCorrection) correction.explanation else null,
                         pronunciationScore = correction.pronunciationScore ?: 100,
                         pronunciationFeedback = correction.pronunciationFeedback,
                         phoneticGuide = correction.phoneticGuide
                     )
                     repository.insertMessage(updatedUserMsg)
 
-                    if (correction.isCorrected && !correction.correctedText.isNullOrBlank()) {
-                        // Store historical mistake for statistical tracking
-                        repository.insertMistake(
-                            Mistake(
-                                sessionId = session.id,
-                                originalSentence = userText,
-                                correctedSentence = correction.correctedText,
-                                explanation = correction.explanation ?: "Grammatical adjustment.",
-                                type = correction.mistakeType ?: "Grammar"
+                    if (isRealCorrection) {
+                        val correctedText = correction.correctedText!!
+                        if (!isMistakeDuplicate(userText, correctedText)) {
+                            // Store historical mistake for statistical tracking
+                            repository.insertMistake(
+                                Mistake(
+                                    sessionId = session.id,
+                                    originalSentence = userText,
+                                    correctedSentence = correctedText,
+                                    explanation = correction.explanation ?: "Grammatical adjustment.",
+                                    type = correction.mistakeType ?: "Grammar"
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
@@ -432,26 +513,38 @@ class TutorViewModel(
                 repository.insertMessage(tutorMsg)
 
                 // 6. Save recommended vocabulary items dynamically
-                turnResponse.vocabulary?.forEach { item ->
-                    repository.insertVocabulary(
-                        Vocabulary(
-                            word = item.word,
-                            translation = item.translation,
-                            language = session.language,
-                            sentenceContext = item.sentenceContext,
-                            masteryLevel = 0
+                val addedInBatchDyn = mutableSetOf<String>()
+                turnResponse.vocabulary?.distinctBy { item -> item.word.trim().lowercase() }?.forEach { item ->
+                    val cleanWord = item.word.trim().lowercase()
+                    if (!isVocabularyDuplicate(item.word, session.language) && !addedInBatchDyn.contains(cleanWord)) {
+                        addedInBatchDyn.add(cleanWord)
+                        repository.insertVocabulary(
+                            Vocabulary(
+                                word = item.word,
+                                translation = item.translation,
+                                language = session.language,
+                                sentenceContext = item.sentenceContext,
+                                masteryLevel = 0
+                            )
                         )
-                    )
+                    }
                 }
 
                 // 7. Request speech synthesis in UI layer
                 _textToSpeak.value = turnResponse.reply
 
             } catch (e: Exception) {
+                Log.e("TutorViewModel", "Error in submitUserMessage after retries", e)
+                val isNetworkError = e is java.io.IOException || e.message?.contains("połączenia") == true || e.message?.contains("network") == true || e.message?.contains("failed to connect") == true
+                val errorMessage = if (isNetworkError) {
+                    "⚠️ [Błąd połączenia] Straciłem połączenie z internetem. Twoja ostatnia wiadomość została bezpiecznie zapisana. Połączenie zostanie wznowione automatycznie."
+                } else {
+                    "Ups! Napotkałem problem z połączeniem: ${e.localizedMessage}. Twoja wiadomość została zachowana, spróbuj wysłać ponownie."
+                }
                 val tutorMsg = ChatMessage(
                     sessionId = session.id,
                     sender = "tutor",
-                    originalText = "I had a connection issue. Could you please repeat that?"
+                    originalText = errorMessage
                 )
                 repository.insertMessage(tutorMsg)
             } finally {
@@ -529,6 +622,31 @@ class TutorViewModel(
         }
     }
 
+    // --- Helper for Duplicates and Punctuation filtering ---
+
+    private fun isVocabularyDuplicate(word: String, language: String): Boolean {
+        val cleanWord = word.trim().lowercase()
+        return allVocabulary.value.any {
+            it.word.trim().lowercase() == cleanWord &&
+            it.language.equals(language, ignoreCase = true)
+        }
+    }
+
+    private fun isMistakeDuplicate(original: String, corrected: String): Boolean {
+        val cleanOrig = original.trim().lowercase()
+        val cleanCorr = corrected.trim().lowercase()
+        return allMistakes.value.any {
+            it.originalSentence.trim().lowercase() == cleanOrig &&
+            it.correctedSentence.trim().lowercase() == cleanCorr
+        }
+    }
+
+    private fun isOnlyPunctuationOrQuestionMarkDifference(original: String, corrected: String): Boolean {
+        val cleanOriginal = original.replace(Regex("[?.,!'\"\\s]"), "").lowercase()
+        val cleanCorrected = corrected.replace(Regex("[?.,!'\"\\s]"), "").lowercase()
+        return cleanOriginal == cleanCorrected
+    }
+
     // --- Vocabulary Management ---
 
     fun toggleVocabMastery(vocab: Vocabulary) {
@@ -588,9 +706,18 @@ class TutorViewModel(
         }
     }
 
+    fun updateVocabulary(vocab: Vocabulary) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateVocabulary(vocab)
+        }
+    }
+
     fun addCustomVocabulary(word: String, translation: String, context: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentGoal = repository.getGoalSync() ?: UserGoal()
+            if (isVocabularyDuplicate(word, currentGoal.targetLanguage)) {
+                return@launch
+            }
             
             // Asynchronously pre-fetch Polish translations to avoid waiting later
             var polishWord = ""
@@ -649,6 +776,12 @@ class TutorViewModel(
     fun resolveMistake(mistake: Mistake) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.updateMistake(mistake.copy(isResolved = !mistake.isResolved))
+        }
+    }
+
+    fun deleteMistake(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.deleteMistakeById(id)
         }
     }
 
@@ -763,15 +896,134 @@ class TutorViewModel(
             val storyResp = TutorAiService.generateReadingStory(topic, language, difficulty)
             _isGeneratingStory.value = false
             
+            val moshi = com.squareup.moshi.Moshi.Builder()
+                .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+                .build()
+            
+            val vocabAdapter = moshi.adapter<List<com.example.data.api.StoryVocabularyItem>>(
+                com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryVocabularyItem::class.java)
+            )
+            val questionsAdapter = moshi.adapter<List<com.example.data.api.StoryComprehensionQuestion>>(
+                com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryComprehensionQuestion::class.java)
+            )
+            val scenariosAdapter = moshi.adapter<List<com.example.data.api.StoryScenario>>(
+                com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryScenario::class.java)
+            )
+            
+            val vocabJson = storyResp.keyVocabularyList?.let { vocabAdapter.toJson(it) } ?: "[]"
+            val questionsJson = storyResp.comprehensionQuestionsList?.let { questionsAdapter.toJson(it) } ?: "[]"
+            val scenariosJson = storyResp.scenariosList?.let { scenariosAdapter.toJson(it) } ?: "[]"
+
             val newStory = Story(
                 title = storyResp.title,
                 content = storyResp.content,
                 translation = storyResp.translation,
                 language = language,
-                difficulty = difficulty
+                difficulty = difficulty,
+                keyVocabulary = vocabJson,
+                grammarExplanation = storyResp.grammarExplanation ?: "Gramatyka w kontekście uczy się bezpośrednio z tekstu.",
+                comprehensionQuestions = questionsJson,
+                scenariosJson = scenariosJson
             )
             val id = repository.insertStory(newStory)
             _activeStory.value = newStory.copy(id = id)
+        }
+    }
+
+    fun upgradeStoryToStoryLearning(story: Story) {
+        viewModelScope.launch {
+            _isGeneratingStory.value = true
+            try {
+                val storyResp = TutorAiService.analyzeStoryForStoryLearning(story.title, story.content, story.language)
+                
+                val moshi = com.squareup.moshi.Moshi.Builder()
+                    .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+                    .build()
+                
+                val vocabAdapter = moshi.adapter<List<com.example.data.api.StoryVocabularyItem>>(
+                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryVocabularyItem::class.java)
+                )
+                val questionsAdapter = moshi.adapter<List<com.example.data.api.StoryComprehensionQuestion>>(
+                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryComprehensionQuestion::class.java)
+                )
+                val scenariosAdapter = moshi.adapter<List<com.example.data.api.StoryScenario>>(
+                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryScenario::class.java)
+                )
+                
+                val vocabJson = storyResp.keyVocabularyList?.let { vocabAdapter.toJson(it) } ?: "[]"
+                val questionsJson = storyResp.comprehensionQuestionsList?.let { questionsAdapter.toJson(it) } ?: "[]"
+                val scenariosJson = storyResp.scenariosList?.let { scenariosAdapter.toJson(it) } ?: "[]"
+
+                val updatedStory = story.copy(
+                    keyVocabulary = vocabJson,
+                    grammarExplanation = storyResp.grammarExplanation ?: "Gramatyka w kontekście uczy się bezpośrednio z tekstu.",
+                    comprehensionQuestions = questionsJson,
+                    scenariosJson = scenariosJson
+                )
+                repository.insertStory(updatedStory)
+                _activeStory.value = updatedStory
+            } catch (e: Exception) {
+                Log.e("TutorViewModel", "Error upgrading story", e)
+            } finally {
+                _isGeneratingStory.value = false
+            }
+        }
+    }
+
+    fun generateDynamicScenariosAndQuestions(story: Story) {
+        viewModelScope.launch {
+            _isGeneratingStory.value = true
+            try {
+                val storyResp = TutorAiService.generateMoreQuestionsAndScenarios(
+                    title = story.title,
+                    content = story.content,
+                    grammarExplanation = story.grammarExplanation,
+                    language = story.language,
+                    difficulty = story.difficulty
+                )
+                
+                val moshi = com.squareup.moshi.Moshi.Builder()
+                    .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+                    .build()
+                
+                val questionsAdapter = moshi.adapter<List<com.example.data.api.StoryComprehensionQuestion>>(
+                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryComprehensionQuestion::class.java)
+                )
+                val scenariosAdapter = moshi.adapter<List<com.example.data.api.StoryScenario>>(
+                    com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryScenario::class.java)
+                )
+                
+                val existingQuestions = try {
+                    questionsAdapter.fromJson(story.comprehensionQuestions) ?: emptyList()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                val existingScenarios = try {
+                    scenariosAdapter.fromJson(story.scenariosJson) ?: emptyList()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+
+                val newQuestions = storyResp.comprehensionQuestionsList ?: emptyList()
+                val newScenarios = storyResp.scenariosList ?: emptyList()
+
+                val mergedQuestions = (existingQuestions + newQuestions).distinctBy { it.question }
+                val mergedScenarios = (existingScenarios + newScenarios).distinctBy { it.title }
+
+                val questionsJson = questionsAdapter.toJson(mergedQuestions)
+                val scenariosJson = scenariosAdapter.toJson(mergedScenarios)
+
+                val updatedStory = story.copy(
+                    comprehensionQuestions = questionsJson,
+                    scenariosJson = scenariosJson
+                )
+                repository.insertStory(updatedStory)
+                _activeStory.value = updatedStory
+            } catch (e: Exception) {
+                Log.e("TutorViewModel", "Error generating dynamic scenarios/questions", e)
+            } finally {
+                _isGeneratingStory.value = false
+            }
         }
     }
 
@@ -798,6 +1050,15 @@ class TutorViewModel(
         _generatedCityModule.value = null
     }
 
+    suspend fun getPronunciationTip(sentence: String, language: String): String {
+        return try {
+            TutorAiService.getPronunciationTip(sentence, language)
+        } catch (e: Exception) {
+            Log.e("TutorViewModel", "Error getting pronunciation tip", e)
+            "Błąd połączenia z serwerem AI."
+        }
+    }
+
     fun selectStory(story: Story?) {
         _activeStory.value = story
         _wordTranslation.value = null
@@ -812,11 +1073,22 @@ class TutorViewModel(
         }
     }
 
+    private val _translationCache = mutableMapOf<String, WordTranslationResponse>()
+
     fun translateWordFromStory(word: String, sentenceContext: String, language: String) {
+        val cacheKey = "${language.lowercase()}_${word.trim().lowercase()}"
+        val cached = _translationCache[cacheKey]
+        if (cached != null) {
+            _wordTranslation.value = cached
+            return
+        }
         viewModelScope.launch {
             if (word.isBlank()) return@launch
             _isTranslatingWord.value = true
             val result = TutorAiService.translateSingleWord(word, sentenceContext, language)
+            if (result.translation != "Błąd" && result.translation != "Brak klucza API" && result.translation != "Błąd parsowania") {
+                _translationCache[cacheKey] = result
+            }
             _wordTranslation.value = result
             _isTranslatingWord.value = false
         }
@@ -828,6 +1100,9 @@ class TutorViewModel(
 
     fun saveStoryWordToVocabulary(word: String, translation: String, language: String, sentenceContext: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            if (isVocabularyDuplicate(word, language)) {
+                return@launch
+            }
             var polishWord = ""
             var polishCtx = ""
             try {

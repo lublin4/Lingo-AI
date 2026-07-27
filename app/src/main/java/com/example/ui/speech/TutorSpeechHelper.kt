@@ -13,6 +13,7 @@ class TutorSpeechHelper(context: Context, private val onInitSuccess: () -> Unit 
     private var isInitialized = false
     var onSpeechFinished: (() -> Unit)? = null
     var isSpeaking: Boolean by mutableStateOf(false)
+    var selectedVoice: String = "Kore"
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -38,7 +39,7 @@ class TutorSpeechHelper(context: Context, private val onInitSuccess: () -> Unit 
         }
     }
 
-    fun speak(text: String, languageName: String, cefrLevel: String = "B1") {
+    fun speak(text: String, languageName: String, cefrLevel: String = "B1", customSpeechRate: Float? = null, stressLevel: Int = 0) {
         if (!isInitialized) {
             Log.w("TutorSpeechHelper", "TTS not initialized yet.")
             return
@@ -50,7 +51,7 @@ class TutorSpeechHelper(context: Context, private val onInitSuccess: () -> Unit 
             Log.w("TutorSpeechHelper", "Language $languageName ($locale) not supported, fallback to system default.")
             tts?.setLanguage(Locale.getDefault())
         } else {
-            // Select high-quality voice if available for this locale
+            // Select high-quality voice if available for this locale based on the selected voice profile
             try {
                 val voices = tts?.voices
                 if (!voices.isNullOrEmpty()) {
@@ -59,17 +60,36 @@ class TutorSpeechHelper(context: Context, private val onInitSuccess: () -> Unit 
                         (locale.country.isEmpty() || it.locale.country == locale.country) 
                     }
                     if (localeVoices.isNotEmpty()) {
-                        // Prefer network voices (Google's neural/wavenet high-fidelity streaming voices)
-                        // which sound incredibly lifelike, lively, and human-like compared to local synthesized ones.
-                        val bestVoice = localeVoices.sortedWith(
-                            compareByDescending<android.speech.tts.Voice> { it.isNetworkConnectionRequired } // Prefer network/neural voices first!
-                                .thenByDescending { !it.name.contains("local", ignoreCase = true) } // Prefer non-local/non-static
-                                .thenByDescending { it.quality } // Then quality rank
-                        ).firstOrNull()
-                        
-                        if (bestVoice != null) {
-                            tts?.voice = bestVoice
-                            Log.i("TutorSpeechHelper", "Selected premium voice: ${bestVoice.name}, isNetworkRequired: ${bestVoice.isNetworkConnectionRequired}")
+                        // Sort by network/local, local naming patterns, then quality
+                        val sortedVoices = localeVoices.sortedWith(
+                            compareBy<android.speech.tts.Voice> { it.isNetworkConnectionRequired }
+                                .thenByDescending { !it.name.contains("local", ignoreCase = true) }
+                                .thenByDescending { it.quality }
+                        )
+
+                        // Heuristic voice matching based on the chosen profile (Kore, Zephyr, Despina)
+                        val profileName = selectedVoice.trim().lowercase()
+                        val chosenVoice = when {
+                            profileName == "zephyr" -> {
+                                // Zephyr - Bright / Jasny: Prefer bright female-like voices or the 2nd sorted voice for variety
+                                sortedVoices.find { it.name.contains("female", ignoreCase = true) || it.name.contains("-f-", ignoreCase = true) }
+                                    ?: if (sortedVoices.size > 1) sortedVoices[1] else sortedVoices.firstOrNull()
+                            }
+                            profileName == "despina" -> {
+                                // Despina - Smooth / Gładki: Prefer smooth/warm voices or the 3rd sorted voice for soft variety
+                                sortedVoices.find { it.name.contains("smooth", ignoreCase = true) || it.name.contains("warm", ignoreCase = true) }
+                                    ?: if (sortedVoices.size > 2) sortedVoices[2] else sortedVoices.firstOrNull()
+                            }
+                            else -> {
+                                // Kore - Firm / Stabilny: Our primary choice, very clear and structured diction. Prefer male-like or the 1st sorted voice
+                                sortedVoices.find { it.name.contains("male", ignoreCase = true) || it.name.contains("-m-", ignoreCase = true) }
+                                    ?: sortedVoices.firstOrNull()
+                            }
+                        }
+
+                        if (chosenVoice != null) {
+                            tts?.voice = chosenVoice
+                            Log.i("TutorSpeechHelper", "Selected premium voice for $selectedVoice: ${chosenVoice.name}, isNetworkRequired: ${chosenVoice.isNetworkConnectionRequired}")
                         }
                     }
                 }
@@ -78,23 +98,49 @@ class TutorSpeechHelper(context: Context, private val onInitSuccess: () -> Unit 
             }
         }
         
-        // Dynamically scale speech rate based on user CEFR level to sound fully natural:
-        // A1-A2 (Beginner): 0.88f (clearer, slightly paced but lively)
+        // Dynamically scale speech rate based on user CEFR level and selected voice profile:
+        // A1-A2 (Beginner): 0.82f (clearer, slightly paced but lively)
         // B1-B2 (Intermediate): 0.95f (very natural conversation pace)
-        // C1-C2 (Advanced): 1.02f (fluent, realistic native speed)
-        val speedRate = when (cefrLevel.uppercase()) {
-            "A1" -> 0.82f
-            "A2" -> 0.88f
-            "B1" -> 0.95f
-            "B2" -> 1.00f
-            "C1", "C2" -> 1.04f
-            else -> 0.95f
+        // C1-C2 (Advanced): 1.04f (fluent, realistic native speed)
+        val baseSpeedRate = when (stressLevel) {
+            1 -> 1.08f // Moderate pressure (slightly accelerated, more urgent)
+            2 -> 1.18f // High stress (rapid, rushed native pace)
+            else -> when (cefrLevel.uppercase()) {
+                "A1" -> 0.80f // Calm, encouraging
+                "A2" -> 0.86f
+                "B1" -> 0.92f
+                "B2" -> 0.96f
+                "C1", "C2" -> 1.02f
+                else -> 0.92f
+            }
+        }
+
+        // Apply Voice Profile pitch and speedRate modifications:
+        // 1. Kore (Firm / Stabilny): very precise diction, no vowel dragging. Standard-to-slightly-firm pitch (0.96f), steady speedRate * 0.94f.
+        // 2. Zephyr (Bright / Jasny): lively, bright intonations. High pitch (1.14f), energetic speedRate * 1.06f.
+        // 3. Despina (Smooth / Gładki): calm, soft, smooth mid-range. Gentle pitch (1.00f), comfortable speedRate * 0.90f.
+        val profile = selectedVoice.trim().lowercase()
+        val speedRate = customSpeechRate ?: when (profile) {
+            "zephyr" -> baseSpeedRate * 1.06f
+            "despina" -> baseSpeedRate * 0.90f
+            else -> baseSpeedRate * 0.94f // Kore (very orderly diction)
+        }
+        val pitch = when (profile) {
+            "zephyr" -> 1.14f
+            "despina" -> 1.00f
+            else -> 0.96f // Kore
         }
         
         tts?.setSpeechRate(speedRate)
-        tts?.setPitch(1.03f) // A slightly elevated pitch (1.03) sounds warm, patient, and highly encouraging
+        tts?.setPitch(pitch)
         
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tutor_speech_utterance_id")
+        // Clean text of all bracketed interjections like [ANNOUNCER...] or (Sighs...) so TTS doesn't speak them.
+        val cleanedText = text.replace(Regex("\\[.*?\\]"), "")
+                              .replace(Regex("\\(.*?\\)"), "")
+                              .replace(Regex("\\s+"), " ")
+                              .trim()
+        
+        tts?.speak(cleanedText, TextToSpeech.QUEUE_FLUSH, null, "tutor_speech_utterance_id")
     }
 
     fun stop() {

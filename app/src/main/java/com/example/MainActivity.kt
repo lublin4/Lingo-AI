@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,11 +36,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -81,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
 
         speechHelper = TutorSpeechHelper(this)
@@ -133,6 +140,18 @@ fun MainLayout(viewModel: TutorViewModel, speechHelper: TutorSpeechHelper) {
     val sessions by viewModel.allSessions.collectAsStateWithLifecycle()
     val vocabulary by viewModel.allVocabulary.collectAsStateWithLifecycle()
     val mistakes by viewModel.allMistakes.collectAsStateWithLifecycle()
+
+    val stories by viewModel.allStories.collectAsStateWithLifecycle()
+    val isGeneratingStory by viewModel.isGeneratingStory.collectAsStateWithLifecycle()
+    val activeStory by viewModel.activeStory.collectAsStateWithLifecycle()
+    val wordTranslation by viewModel.wordTranslation.collectAsStateWithLifecycle()
+    val isTranslatingWord by viewModel.isTranslatingWord.collectAsStateWithLifecycle()
+    val generatedMnemonic by viewModel.generatedMnemonic.collectAsStateWithLifecycle()
+    val selectedVoice by viewModel.selectedVoice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(selectedVoice) {
+        speechHelper.selectedVoice = selectedVoice
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -228,25 +247,45 @@ fun MainLayout(viewModel: TutorViewModel, speechHelper: TutorSpeechHelper) {
                         .padding(innerPadding)
                 ) {
                     when (currentTab.value) {
-                        TutorTab.DASHBOARD -> DashboardScreen(
-                            goal = currentGoal,
-                            sessions = sessions,
-                            vocabulary = vocabulary,
-                            mistakes = mistakes,
-                            viewModel = viewModel,
-                            currentTab = currentTab,
-                            vocabularySubTab = vocabularySubTab,
-                            onStartScenario = { key, title, stress -> viewModel.startNewSession(key, title, stress) }
-                        )
+                        TutorTab.DASHBOARD -> {
+                            if (activeStory != null) {
+                                StoryReaderTab(
+                                    viewModel = viewModel,
+                                    stories = stories,
+                                    isGeneratingStory = isGeneratingStory,
+                                    activeStory = activeStory,
+                                    wordTranslation = wordTranslation,
+                                    isTranslatingWord = isTranslatingWord,
+                                    generatedMnemonic = generatedMnemonic,
+                                    goal = currentGoal,
+                                    currentTab = currentTab,
+                                    speechHelper = speechHelper
+                                )
+                            } else {
+                                DashboardScreen(
+                                    goal = currentGoal,
+                                    sessions = sessions,
+                                    vocabulary = vocabulary,
+                                    mistakes = mistakes,
+                                    viewModel = viewModel,
+                                    currentTab = currentTab,
+                                    vocabularySubTab = vocabularySubTab,
+                                    speechHelper = speechHelper,
+                                    onStartScenario = { key, title, stress -> viewModel.startNewSession(key, title, stress) }
+                                )
+                            }
+                        }
                         TutorTab.VOCABULARY -> VocabularyScreen(
                             vocabulary = vocabulary,
                             mistakes = mistakes,
                             viewModel = viewModel,
-                            subTabSelected = vocabularySubTab
+                            subTabSelected = vocabularySubTab,
+                            speechHelper = speechHelper
                         )
                         TutorTab.MNEMONICS -> MnemonicsScreen(
                             viewModel = viewModel,
-                            currentTab = currentTab
+                            currentTab = currentTab,
+                            speechHelper = speechHelper
                         )
                         TutorTab.HISTORY -> HistoryScreen(
                             sessions = sessions,
@@ -254,7 +293,8 @@ fun MainLayout(viewModel: TutorViewModel, speechHelper: TutorSpeechHelper) {
                         )
                         TutorTab.GOALS -> GoalsScreen(
                             goal = currentGoal,
-                            viewModel = viewModel
+                            viewModel = viewModel,
+                            speechHelper = speechHelper
                         )
                     }
                 }
@@ -321,6 +361,7 @@ fun DashboardScreen(
     viewModel: TutorViewModel,
     currentTab: MutableState<TutorTab>,
     vocabularySubTab: MutableState<Int>,
+    speechHelper: TutorSpeechHelper,
     onStartScenario: (String, String, Int) -> Unit
 ) {
     val userKey by viewModel.apiKey.collectAsStateWithLifecycle()
@@ -328,9 +369,16 @@ fun DashboardScreen(
     val showStressLevelDialog = remember { mutableStateOf(false) }
     val selectedKey = remember { mutableStateOf("") }
     val selectedTitle = remember { mutableStateOf("") }
-    val selectedCategory = remember { mutableStateOf("malaga") } // "malaga", "classic", "cities"
+    val selectedCategory = remember { mutableStateOf("story") } // "story", "malaga", "classic", "cities"
     val malagaActiveInfoTab = remember { mutableStateOf("historia") } // "historia", "pogoda", "gospodarka", "kultura", "slang"
     val showVocabAddedToast = remember { mutableStateOf<String?>(null) }
+
+    val stories by viewModel.allStories.collectAsStateWithLifecycle()
+    val isGeneratingStory by viewModel.isGeneratingStory.collectAsStateWithLifecycle()
+    val activeStory by viewModel.activeStory.collectAsStateWithLifecycle()
+    val wordTranslation by viewModel.wordTranslation.collectAsStateWithLifecycle()
+    val isTranslatingWord by viewModel.isTranslatingWord.collectAsStateWithLifecycle()
+    val generatedMnemonic by viewModel.generatedMnemonic.collectAsStateWithLifecycle()
 
     if (showStressLevelDialog.value) {
         AlertDialog(
@@ -900,6 +948,15 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        selected = selectedCategory.value == "story",
+                        onClick = { selectedCategory.value = "story" },
+                        label = { Text("Czytelnia StoryLearning® 📖", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = LingoPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                    FilterChip(
                         selected = selectedCategory.value == "malaga",
                         onClick = { selectedCategory.value = "malaga" },
                         label = { Text("Málaga & Hiszpania 🇪🇸", fontWeight = FontWeight.Bold) },
@@ -926,10 +983,33 @@ fun DashboardScreen(
                             selectedLabelColor = Color.White
                         )
                     )
+                    FilterChip(
+                        selected = selectedCategory.value == "shadowing",
+                        onClick = { selectedCategory.value = "shadowing" },
+                        label = { Text("Shadowing (Wymowa) 🗣️", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = LingoPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
                 }
 
                 // Content render depending on active tab
                 when (selectedCategory.value) {
+                    "story" -> {
+                        StoryReaderTab(
+                            viewModel = viewModel,
+                            stories = stories,
+                            isGeneratingStory = isGeneratingStory,
+                            activeStory = activeStory,
+                            wordTranslation = wordTranslation,
+                            isTranslatingWord = isTranslatingWord,
+                            generatedMnemonic = generatedMnemonic,
+                            goal = goal,
+                            currentTab = currentTab,
+                            speechHelper = speechHelper
+                        )
+                    }
                     "malaga" -> {
                         // Data structures for 6 Malaga concentric modules/lessons
                         val lessons = remember {
@@ -939,25 +1019,25 @@ fun DashboardScreen(
                                     "number" to "1",
                                     "title" to "Kontekst Kulturowo-historyczny",
                                     "icon" to "🏛️",
-                                    "description" to "Poznaj ponad 3000-letnie dziedzictwo stolicy Costa del Sol, od czasów rzymskich i arabskich (forteca Alcazaba), po andaluzyjskie rytuały zamawiania jedzenia i unikalny kod kawowy.",
+                                    "description" to "Odkryj 3000 lat historii metropolii założonej przez Fenicjan (VIII w. p.n.e.). Doświadcz tygla kultur rzymskiej (Teatr) i arabskiej (Alcazaba). Poznaj historię kulinarną, od rzymskiego garum po kultowe espeto i unikalny kod kawowy z 1954 r.",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Kawiarnia przy La Malagueta ☕",
-                                            "subtitle" to "Zamów słynną kawę 'un nube' (chmurkę) oraz świeżo grillowane 'espeto de sardinas' w plażowym chiringuito.",
+                                            "title" to "Licytowane owoce morza w El Tintero 🐟",
+                                            "subtitle" to "Zanurz się w tradycji chiringuito w El Palo! Tutaj nie ma menu – kelnerzy wykrzykują nazwy dań prosto z tacy, a Ty licytujesz chrupiące boquerones i espetos, poznając fenickie korzenie rybołówstwa.",
                                             "key" to "custom_city_malaga_l1_s1",
                                             "difficulty" to "A1-A2",
-                                            "emoji" to "☕"
+                                            "emoji" to "🐟"
                                         ),
                                         mapOf(
-                                            "title" to "Ruinami Alcazaby 🏰",
-                                            "subtitle" to "Porozmawiaj z przewodnikiem o panowaniu Nasrydów podczas upalnego dnia, gdy wieje pustynny wiatr 'terral'.",
+                                            "title" to "Tajemnice rzymskiego teatru i Alcazaby 🏰",
+                                            "subtitle" to "Zbadaj XI-wieczną arabską twierdzę u stóp rzymskiego teatru z czasów cesarza Augusta. Odkryj sekrety architektury obronnej Al-Andalus w upalny dzień pustynnego wiatru terral.",
                                             "key" to "custom_city_malaga_l1_s2",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "🏰"
                                         ),
                                         mapOf(
-                                            "title" to "Dolina Krzemowa Południa vs Gentryfikacja 💻",
-                                            "subtitle" to "Debatuj o transformacji cyfrowej Málagi i wpływie wzrostu czynszów na tradycyjnych mieszkańców.",
+                                            "title" to "Bitwa o duszę Soho: Technologia vs Tradycja 💻",
+                                            "subtitle" to "Wejdź w rolę architekta lub aktywisty przy street-arcie w Soho. Dyskutuj o transformacji cyfrowej, powstaniu 'Silicon Valley of Southern Europe', gentryfikacji i ochronie andaluzyjskiej duszy.",
                                             "key" to "custom_city_malaga_l1_s3",
                                             "difficulty" to "C1-C2",
                                             "emoji" to "💻"
@@ -974,21 +1054,28 @@ fun DashboardScreen(
                                     "number" to "2",
                                     "title" to "Zwroty ogólne, Rodzina i Relacje",
                                     "icon" to "🏠",
-                                    "description" to "Naucz się swobodnie witać, rozmawiać o członkach swojej rodziny, opisywać wygląd zewnętrzny i budować relacje przy użyciu andaluzyjskiego slangu.",
+                                    "description" to "Zrozum andaluzyjskie więzi rodzinne i styl życia. Opanuj unikalny slang malajski, rozmawiając z mieszkańcami o relacjach i zmianach życiowych na tętniących życiem bulwarach.",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Spotkanie na Calle Larios 👋",
-                                            "subtitle" to "Nagle wpadasz na przyjaciela na głównej urokliwej ulicy. Opowiedz o rodzinie i zmianach w wyglądzie.",
+                                            "title" to "Paseo de Reding: Powrót po latach 🚶",
+                                            "subtitle" to "Spaceruj cieniem zabytkowych alei Reding. Wpadnij na dawnego przyjaciela, opowiedz o zmianach życiowych i rodzinie, używając malajskiego slangu.",
                                             "key" to "custom_city_malaga_l2_s1",
                                             "difficulty" to "A1-A2",
-                                            "emoji" to "👋"
+                                            "emoji" to "🚶"
                                         ),
                                         mapOf(
-                                            "title" to "Niedzielna biesiada w El Palo 🥘",
-                                            "subtitle" to "Dołącz do andaluzyjskiej rodziny na obiad w rybackiej dzielnicy El Palo i opowiedz o swoim rodzeństwie.",
+                                            "title" to "Niedzielna biesiada w rybackim El Palo 🥘",
+                                            "subtitle" to "Dołącz do niedzielnej sobremesy u Abueli Carmen w bielonym domku. Opowiedz o swojej rodzinie i rodzeństwie w pełnej ciepła atmosferze przy lokalnych małżach coquinas.",
                                             "key" to "custom_city_malaga_l2_s2",
                                             "difficulty" to "A2-B1",
                                             "emoji" to "🥘"
+                                        ),
+                                        mapOf(
+                                            "title" to "Zajrzeć za kurtynę Flamenco w Peña 🎶",
+                                            "subtitle" to "Rozmawiaj z lokalnym gitarzystą Juanem przed koncertem w peña flamenco. Odkryj andaluzyjskie korzenie tej sztuki, łączącej kulturę arabską, cygańską i żydowską.",
+                                            "key" to "custom_city_malaga_l2_s3",
+                                            "difficulty" to "B1-B2",
+                                            "emoji" to "🎶"
                                         )
                                     ),
                                     "keyVocab" to listOf(
@@ -1002,25 +1089,25 @@ fun DashboardScreen(
                                     "number" to "3",
                                     "title" to "Podróż i Transport",
                                     "icon" to "🚗",
-                                    "description" to "Opanuj terminologię związaną z podróżami samochodem, pociągiem, samolotem, statkiem, rowerem oraz biurem podróży.",
+                                    "description" to "Podróżuj jak rodowity Hiszpan: od ubezpieczeń aut i tras przez spektakularne wąwozy Caminito del Rey, po biletowanie szybkich kolei AVE łączących dawne stolice Maurów.",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Wynajem auta na lotnisku 🔑",
-                                            "subtitle" to "Wynajmij odpowiedni samochód w biurze na lotnisku AGP, dopytaj o ubezpieczenie i trasę na Caminito del Rey.",
+                                            "title" to "Rajd na Caminito del Rey i pueblos blancos ⛰️",
+                                            "subtitle" to "Wynajmij auto w biurze na lotnisku AGP, wynegocjuj ubezpieczenie i dopytaj o zapierającą dech trasę przez El Chorro i białe andaluzyjskie wioski.",
                                             "key" to "custom_city_malaga_l3_s1",
                                             "difficulty" to "A2-B1",
                                             "emoji" to "🔑"
                                         ),
                                         mapOf(
-                                            "title" to "Kasy biletowe María Zambrano 🎫",
-                                            "subtitle" to "Kup bilet na pociąg AVE do Sewilli, dowiedz się o zniżki grupowe oraz procedury bezpieczeństwa.",
+                                            "title" to "Podróż w czasie na stacji María Zambrano 🚄",
+                                            "subtitle" to "Kup bilet na pociąg AVE do Sewilli na stacji nazwanej imieniem wielkiej filozofki. Dowiedz się, jak szybka kolej zmieniła mapę całej Andaluzji.",
                                             "key" to "custom_city_malaga_l3_s2",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "🎫"
                                         ),
                                         mapOf(
-                                            "title" to "Rejs z Muelle Uno ⛵",
-                                            "subtitle" to "Kup bilety na rejs widokowy katamaranem w porcie u lokalnego organizatora wycieczek.",
+                                            "title" to "Pod żaglami przy La Farola z 1817 r. ⛵",
+                                            "subtitle" to "Kup bilety na rejs katamaranem w Muelle Uno. Podziwiaj zamek Gibralfaro i jedyną żeńską latarnię morską na hiszpańskim półwyspie.",
                                             "key" to "custom_city_malaga_l3_s3",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "⛵"
@@ -1037,25 +1124,25 @@ fun DashboardScreen(
                                     "number" to "4",
                                     "title" to "Wakacje, Hotel i Gastronomia",
                                     "icon" to "🏨",
-                                    "description" to "Zamieszkaj jak u siebie: od zameldowania w hotelu, przez poszukiwanie mieszkania w Teatinos, po wieczorny rytuał jedzenia tapas w słynnej tawernie El Pimpi.",
+                                    "description" to "Doświadcz kultury hiszpańskiej gościnności. Od zameldowania w artystycznym Soho, po rytuał dzielenia się tapas w słynnej, zabytkowej XVIII-wiecznej winiarni El Pimpi.",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Check-in w dzielnicy Soho 🔑",
-                                            "subtitle" to "Zamelduj się w modnym butikowym hotelu w Soho, poproś o hasło Wi-Fi, śniadanie oraz pokój na wyższym piętrze.",
+                                            "title" to "Check-in w butikowym 'Sabor Andaluz' 🛎️",
+                                            "subtitle" to "Zamelduj się v artystycznym pałacyku w Soho. Zapytaj o pokój z widokiem na Gibralfaro, lokalne murale i historyczne sekrety okolicy.",
                                             "key" to "custom_city_malaga_l4_s1",
                                             "difficulty" to "A1-A2",
                                             "emoji" to "🔑"
                                         ),
                                         mapOf(
-                                            "title" to "Mieszkanie dla nomadów w Teatinos 🏢",
-                                            "subtitle" to "Porozmawiaj z agentem o najmie pokoju/apartamentu w nowoczesnej, studencko-technologicznej dzielnicy.",
+                                            "title" to "Poszukiwanie lokum w studenckim Teatinos 🏢",
+                                            "subtitle" to "Rozmawiaj z agentem o najmie dla cyfrowych nomadów w Teatinos, poznając kierunki nowoczesnego rozwoju miasta poza murami obronnymi.",
                                             "key" to "custom_city_malaga_l4_s2",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "🏢"
                                         ),
                                         mapOf(
-                                            "title" to "Wieczór w El Pimpi 🍷",
-                                            "subtitle" to "Zamów stolik dla dwojga, tradycyjne słodkie wino Moscatel, szynkę iberyjską i krokiety u kelnera w legendarnej winiarni.",
+                                            "title" to "Wieczór legend i tapas w El Pimpi 🍷",
+                                            "subtitle" to "Zamów słodkie Moscatel i tradycyjne tapas wśród beczek podpisanych przez Picassa. Scenariusz w pełni otwarty i uniwersalny.",
                                             "key" to "custom_city_malaga_l4_s3",
                                             "difficulty" to "A2-B1",
                                             "emoji" to "🍷"
@@ -1072,34 +1159,34 @@ fun DashboardScreen(
                                     "number" to "5",
                                     "title" to "Kultura, Sport, Pogoda i Czas Wolny",
                                     "icon" to "🌤️",
-                                    "description" to "Zanurz się w hiszpańskim stylu życia: poznawaj geniusz Picassa, sportowe tradycje surfingu w Pedregalejo oraz naucz się umawiać na mecze padla.",
+                                    "description" to "Zanurz się w klimacie i hiszpańskim stylu życia: opanuj słownictwo pogodowe w starciu z ekstremalnymi wiatrami, badaj kubizm Picassa i graj w padla.",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Wizyta w Muzeum Picassa 🎨",
-                                            "subtitle" to "Kup bilet w kasie muzeum, zapytaj o darmowe wejścia w niedzielę oraz audioprzewodnik w języku polskim.",
+                                            "title" to "Starcie z wiatrem Terral i Levante 🌪️",
+                                            "subtitle" to "DEDYKOWANA LEKCJA POGODY: Spotkaj meteorologa Miguela na plaży. Rozmawiaj o suchym wietrze terral, wilgotnym levante i morskiej mgle taró. Poćwicz bogate słownictwo pogodowe!",
                                             "key" to "custom_city_malaga_l5_s1",
                                             "difficulty" to "A2-B1",
+                                            "emoji" to "🌪️"
+                                        ),
+                                        mapOf(
+                                            "title" to "W pracowni młodego Picassa 🎨",
+                                            "subtitle" to "Kup bilet w renesansowym Palacio de Buenavista i porozmawiaj o wpływie śródziemnomorskiego światła Málagi na kubizm mistrza urodzonego przy Plaza de la Merced.",
+                                            "key" to "custom_city_malaga_l5_s2",
+                                            "difficulty" to "B1-B2",
                                             "emoji" to "🎨"
                                         ),
                                         mapOf(
-                                            "title" to "Szkoła surfingu Pedregalejo 🏄",
-                                            "subtitle" to "Ustal z instruktorem szczegóły lekcji surfingu/paddleboardingu biorąc pod uwagę aktualny wiatr i falę.",
-                                            "key" to "custom_city_malaga_l5_s2",
-                                            "difficulty" to "B1-B2",
-                                            "emoji" to "🏄"
-                                        ),
-                                        mapOf(
-                                            "title" to "Kort padlowy w klubie 🎾",
-                                            "subtitle" to "Zadzwoń do klubu sportowego, aby zarezerwować kort do padla (sport narodowy) na piątkowy wieczór.",
+                                            "title" to "Lekcja padla na Costa del Sol 🎾",
+                                            "subtitle" to "Zarezerwuj kort do padla – sportu zrodzonego w latach 70. na tutejszym wybrzeżu. Wynajmij palas (rakiety), kup piłki i poznaj dynamiczne zasady gry.",
                                             "key" to "custom_city_malaga_l5_s3",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "🎾"
                                         )
                                     ),
                                     "keyVocab" to listOf(
-                                        mapOf("word" to "terral", "translation" to "suchy, gorący wiatr lokalny podnoszący temperaturę w mieście", "context" to "No quiero salir hoy porque sopla el viento terral."),
-                                        mapOf("word" to "audioguía", "translation" to "audioprzewodnik (słuchawki z lektorem)", "context" to "¿Tenéis audioguías en polaco para la visita?"),
-                                        mapOf("word" to "alquilar una pala", "translation" to "wynająć rakietę do padla (palę)", "context" to "Necesito alquilar una pala y comprar un bote de bolas.")
+                                        mapOf("word" to "terral", "translation" to "suchy, gorący wiatr lokalny z gór, czyniący z miasta pustynny piec", "context" to "No quiero salir hoy porque sopla el viento terral."),
+                                        mapOf("word" to "levante / poniente", "translation" to "wiatry wschodnie (levante - wilgotne i chłodne) i zachodnie (poniente)", "context" to "El viento de levante trae humedad de la costa."),
+                                        mapOf("word" to "niebla marina (taró)", "translation" to "gwałtowna, gęsta mgła morska przynosząca nagłe orzeźwienie", "context" to "La playa se cubrió de taró en pocos minutos.")
                                     )
                                 ),
                                 mapOf(
@@ -1107,25 +1194,25 @@ fun DashboardScreen(
                                     "number" to "6",
                                     "title" to "Zakupy, Praca, Zdrowie, Bank i Poczta",
                                     "icon" to "🛍️",
-                                    "description" to "Stań się częścią lokalnej społeczności: rób codzienne zakupy na targu Atarazanas, radź sobie w aptece lub ubiegaj się o pracę w hubie technologicznym.",
+                                    "description" to "Stań się częścią andaluzyjskiej społeczności. Targuj się na zabytkowym rynku Atarazanas z XIV w., rozmawiaj w aptece lub ubiegaj się o pracę w TechParku (PTA).",
                                     "scenarios" to listOf(
                                         mapOf(
-                                            "title" to "Targ spożywczy Atarazanas 🦐",
-                                            "subtitle" to "Kup świeże krewetki, andaluzyjskie sery i owoce na historycznym rynku halowym.",
+                                            "title" to "Targ Atarazanas: Alchemia smaków z XIV wieku 🦐",
+                                            "subtitle" to "Kupuj świeże krewetki czerwone pod monumentalną arabską bramą z czasów Nasrydów. Targuj się o ceny z Pacem i poproś o przepis na lokalne ajoblanco.",
                                             "key" to "custom_city_malaga_l6_s1",
                                             "difficulty" to "A2-B1",
                                             "emoji" to "🦐"
                                         ),
                                         mapOf(
-                                            "title" to "Apteka przy Calle Larios 💊",
-                                            "subtitle" to "Opisz farmaceucie swoje dolegliwości (silne oparzenie słoneczne i ból gardła) i poproś o poradę lekarską.",
+                                            "title" to "Farmaceutyczne SOS na Calle Larios 💊",
+                                            "subtitle" to "Opisz farmaceucie w XIX-wiecznej aptece swoje dolegliwości (silne oparzenie słoneczne i ból gardła). Poznaj tradycyjne andaluzyjskie panacea i dawkowanie.",
                                             "key" to "custom_city_malaga_l6_s2",
                                             "difficulty" to "B1-B2",
                                             "emoji" to "💊"
                                         ),
                                         mapOf(
-                                            "title" to "Rozmowa rekrutacyjna w parku PTA 💼",
-                                            "subtitle" to "Weź udział w profesjonalnej rozmowie kwalifikacyjnej w andaluzyjskim parku technologicznym o pracę marzeń.",
+                                            "title" to "Brama do kariery w Malaga TechPark (PTA) 💼",
+                                            "subtitle" to "Rozmowa rekrutacyjna z Valerią w andaluzyjskiej Dolinie Krzemowej (PTA, ponad 600 firm). Zaprezentuj swoje talenty i podyskutuj o pracy hybrydowej.",
                                             "key" to "custom_city_malaga_l6_s3",
                                             "difficulty" to "B2-C1",
                                             "emoji" to "💼"
@@ -1705,6 +1792,14 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    "shadowing" -> {
+                        ShadowingSection(
+                            viewModel = viewModel,
+                            speechHelper = speechHelper,
+                            vocabulary = vocabulary,
+                            mistakes = mistakes
+                        )
+                    }
                 }
             }
         }
@@ -1858,7 +1953,8 @@ fun VocabularyScreen(
     vocabulary: List<Vocabulary>,
     mistakes: List<Mistake>,
     viewModel: TutorViewModel,
-    subTabSelected: MutableState<Int>
+    subTabSelected: MutableState<Int>,
+    speechHelper: TutorSpeechHelper
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1867,6 +1963,7 @@ fun VocabularyScreen(
     val showFlashcardOverlay = remember { mutableStateOf(false) }
     val showSrsSetupDialog = remember { mutableStateOf(false) }
     val activeSrsCards = remember { mutableStateOf<List<SrsCard>>(emptyList()) }
+    val goal by viewModel.goal.collectAsStateWithLifecycle()
 
     val filteredList = vocabulary.filter {
         it.word.contains(query.value, ignoreCase = true) ||
@@ -2087,7 +2184,7 @@ fun VocabularyScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredList, key = { it.id }) { vocab ->
-                            VocabItemRow(vocab = vocab, viewModel = viewModel)
+                            VocabItemRow(vocab = vocab, viewModel = viewModel, speechHelper = speechHelper)
                         }
                     }
                 }
@@ -2176,38 +2273,44 @@ fun VocabularyScreen(
                                             }
                                         }
 
-                                        IconButton(
-                                            onClick = { viewModel.resolveMistake(m) },
-                                            modifier = Modifier.size(24.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = if (m.isResolved) Icons.Default.CheckCircle else Icons.Default.Circle,
-                                                contentDescription = "Toggle resolved",
-                                                tint = if (m.isResolved) LingoSuccessGreen else Color.Gray,
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                            IconButton(
+                                                onClick = { viewModel.resolveMistake(m) },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (m.isResolved) Icons.Default.CheckCircle else Icons.Default.Circle,
+                                                    contentDescription = "Toggle resolved",
+                                                    tint = if (m.isResolved) LingoSuccessGreen else Color.Gray,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { viewModel.deleteMistake(m.id) },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Delete sentence",
+                                                    tint = LingoErrorRed.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
                                         }
                                     }
 
                                     Spacer(modifier = Modifier.height(12.dp))
 
-                                    // Original Sentence (Red)
+                                    // Corrected Sentence (Styled cleanly without crosses or markers as a main sentence)
                                     Text(
-                                        text = "✕ ${m.originalSentence}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color(0xFFEF4444),
-                                        textDecoration = TextDecoration.LineThrough
-                                    )
-
-                                    Spacer(modifier = Modifier.height(6.dp))
-
-                                    // Corrected Sentence (Green)
-                                    Text(
-                                        text = "✓ ${m.correctedSentence}",
-                                        fontSize = 15.sp,
+                                        text = m.correctedSentence,
+                                        fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = LingoSuccessGreen
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
 
                                     Spacer(modifier = Modifier.height(10.dp))
@@ -2295,7 +2398,8 @@ fun VocabularyScreen(
             FlashcardsOverlay(
                 cards = activeSrsCards.value,
                 onDismiss = { showFlashcardOverlay.value = false },
-                viewModel = viewModel
+                viewModel = viewModel,
+                speechHelper = speechHelper
             )
         }
     }
@@ -2333,7 +2437,7 @@ fun VocabularyScreen(
                                     cards.add(SrsCard(v.id, true, v.word, v.translation, "Słówko (${v.language})", v.sentenceContext, v.language, v.masteryLevel, v.nextReviewTimestamp, v))
                                 }
                                 dueMistakes.forEach { m ->
-                                    cards.add(SrsCard(m.id, false, m.originalSentence, m.correctedSentence, "Popraw błąd (${m.type})", m.explanation, "", if (m.isResolved) 2 else m.repetitions, m.nextReviewTimestamp, m))
+                                    cards.add(SrsCard(m.id, false, m.originalSentence, m.correctedSentence, "Popraw błąd (${m.type})", m.explanation, goal?.targetLanguage ?: "Spanish", if (m.isResolved) 2 else m.repetitions, m.nextReviewTimestamp, m))
                                 }
                                 activeSrsCards.value = cards.shuffled()
                                 showSrsSetupDialog.value = false
@@ -2414,7 +2518,7 @@ fun VocabularyScreen(
                             .fillMaxWidth()
                             .clickable(enabled = mistakes.isNotEmpty()) {
                                 val cards = mistakes.map { m ->
-                                    SrsCard(m.id, false, m.originalSentence, m.correctedSentence, "Popraw błąd (${m.type})", m.explanation, "", if (m.isResolved) 2 else m.repetitions, m.nextReviewTimestamp, m)
+                                    SrsCard(m.id, false, m.originalSentence, m.correctedSentence, "Popraw błąd (${m.type})", m.explanation, goal?.targetLanguage ?: "Spanish", if (m.isResolved) 2 else m.repetitions, m.nextReviewTimestamp, m)
                                 }.shuffled()
                                 activeSrsCards.value = cards
                                 showSrsSetupDialog.value = false
@@ -2521,7 +2625,7 @@ fun VocabularyScreen(
 }
 
 @Composable
-fun VocabItemRow(vocab: Vocabulary, viewModel: TutorViewModel) {
+fun VocabItemRow(vocab: Vocabulary, viewModel: TutorViewModel, speechHelper: TutorSpeechHelper) {
     var expanded by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -2540,12 +2644,28 @@ fun VocabItemRow(vocab: Vocabulary, viewModel: TutorViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = vocab.word,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = vocab.word,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { speechHelper.speak(vocab.word, vocab.language, "B1") },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VolumeUp,
+                                contentDescription = "Słuchaj słówka",
+                                tint = LingoPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = vocab.translation,
                         fontSize = 13.sp,
@@ -2621,17 +2741,36 @@ fun VocabItemRow(vocab: Vocabulary, viewModel: TutorViewModel) {
                 }
 
                 if (vocab.sentenceContext.isNotBlank()) {
-                    Text(
-                        text = "Kontekst (Context):",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    )
-                    Text(
-                        text = vocab.sentenceContext,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Kontekst (Context):",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                            Text(
+                                text = vocab.sentenceContext,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                            )
+                        }
+                        IconButton(
+                            onClick = { speechHelper.speak(vocab.sentenceContext, vocab.language, "B1") },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VolumeUp,
+                                contentDescription = "Słuchaj zdania",
+                                tint = LingoPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
                 val hasTranslatedWord = vocab.polishWordTranslation.isNotBlank()
@@ -2681,10 +2820,12 @@ fun VocabItemRow(vocab: Vocabulary, viewModel: TutorViewModel) {
 fun FlashcardsOverlay(
     cards: List<SrsCard>,
     onDismiss: () -> Unit,
-    viewModel: TutorViewModel
+    viewModel: TutorViewModel,
+    speechHelper: TutorSpeechHelper
 ) {
     val currentIndex = remember { mutableStateOf(0) }
-    val isFlipped = remember { mutableStateOf(false) }
+    val isFlipped = remember(currentIndex.value) { mutableStateOf(false) }
+    val mnemonics by viewModel.allMnemonics.collectAsStateWithLifecycle(emptyList())
 
     if (currentIndex.value >= cards.size) {
         // Game complete
@@ -2704,28 +2845,63 @@ fun FlashcardsOverlay(
     val card = cards[currentIndex.value]
 
     // Asynchronous translation states
+    var vocabWordPl by remember(currentIndex.value) { mutableStateOf<String?>(null) }
+    var isTranslatingVocabWord by remember(currentIndex.value) { mutableStateOf(false) }
+
     var contextPl by remember(currentIndex.value) { mutableStateOf<String?>(null) }
     var isTranslatingContext by remember(currentIndex.value) { mutableStateOf(false) }
 
     var mistakePl by remember(currentIndex.value) { mutableStateOf<com.example.data.api.MistakeTranslationResponse?>(null) }
     var isTranslatingMistake by remember(currentIndex.value) { mutableStateOf(false) }
 
-    // Launch translation if flipped
-    LaunchedEffect(currentIndex.value, isFlipped.value) {
-        if (isFlipped.value) {
-            if (card.isVocabulary) {
-                if (card.hint.isNotBlank() && contextPl == null && !isTranslatingContext) {
-                    isTranslatingContext = true
-                    val lang = (card.rawObject as? Vocabulary)?.language ?: "Spanish"
-                    contextPl = com.example.data.api.TutorAiService.translateSentenceToPolish(card.hint, lang)
-                    isTranslatingContext = false
-                }
+    // Launch translation eagerly as soon as the card changes
+    LaunchedEffect(currentIndex.value) {
+        if (card.isVocabulary) {
+            val v = card.rawObject as? Vocabulary
+            val lang = v?.language ?: "Spanish"
+
+            // 1. Word translation
+            if (v != null && v.polishWordTranslation.isNotBlank()) {
+                vocabWordPl = v.polishWordTranslation
             } else {
-                if (mistakePl == null && !isTranslatingMistake) {
-                    isTranslatingMistake = true
-                    mistakePl = com.example.data.api.TutorAiService.translateMistakeToPolish(card.back, card.hint)
-                    isTranslatingMistake = false
+                if (vocabWordPl == null && !isTranslatingVocabWord) {
+                    isTranslatingVocabWord = true
+                    try {
+                        val translated = com.example.data.api.TutorAiService.translateSentenceToPolish(card.front, lang)
+                        vocabWordPl = translated
+                        v?.let {
+                            viewModel.updateVocabulary(it.copy(polishWordTranslation = translated))
+                        }
+                    } catch (e: Exception) {
+                        vocabWordPl = card.back
+                    }
+                    isTranslatingVocabWord = false
                 }
+            }
+
+            // 2. Context translation
+            if (card.hint.isNotBlank() && contextPl == null && !isTranslatingContext) {
+                isTranslatingContext = true
+                if (v != null && v.polishContextTranslation.isNotBlank()) {
+                    contextPl = v.polishContextTranslation
+                } else {
+                    try {
+                        val translatedCtx = com.example.data.api.TutorAiService.translateSentenceToPolish(card.hint, lang)
+                        contextPl = translatedCtx
+                        v?.let {
+                            viewModel.updateVocabulary(it.copy(polishContextTranslation = translatedCtx))
+                        }
+                    } catch (e: Exception) {
+                        contextPl = "Brak tłumaczenia kontekstu"
+                    }
+                }
+                isTranslatingContext = false
+            }
+        } else {
+            if (mistakePl == null && !isTranslatingMistake) {
+                isTranslatingMistake = true
+                mistakePl = com.example.data.api.TutorAiService.translateMistakeToPolish(card.back, card.hint)
+                isTranslatingMistake = false
             }
         }
     }
@@ -2735,7 +2911,7 @@ fun FlashcardsOverlay(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.85f))
             .clickable { /* Block clicks to parent background */ }
-            .padding(20.dp),
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -2743,7 +2919,7 @@ fun FlashcardsOverlay(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.9f)
+                .fillMaxHeight(0.95f)
         ) {
             // Header
             Row(
@@ -2756,7 +2932,8 @@ fun FlashcardsOverlay(
                         text = "Inteligentne Powtórki PRO 🧠",
                         color = Color.White,
                         fontWeight = FontWeight.Black,
-                        fontSize = 18.sp
+                        fontSize = 20.sp,
+                        letterSpacing = 0.5.sp
                     )
                     Text(
                         text = "Karta ${currentIndex.value + 1} z ${cards.size}",
@@ -2774,197 +2951,360 @@ fun FlashcardsOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // The Flip Card itself
+            // The Unified Learning Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .clickable { isFlipped.value = !isFlipped.value },
+                    .weight(1f),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isFlipped.value) Color(0xFF1E293B) else Color(0xFF0F172A)
+                    containerColor = Color(0xFF0F172A) // Sleek midnight slate
                 ),
                 border = BorderStroke(
-                    2.dp,
-                    if (isFlipped.value) LingoSecondary.copy(alpha = 0.6f) else LingoPrimary.copy(alpha = 0.6f)
+                    1.5.dp,
+                    if (card.isVocabulary) LingoPrimary.copy(alpha = 0.4f) else LingoStreakOrange.copy(alpha = 0.4f)
                 ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(20.dp)
                 ) {
-                    LazyColumn(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxSize()
+                    // Top Row: Type Badge + Quick Delete Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (card.isVocabulary) LingoPrimary.copy(alpha = 0.2f) else LingoStreakOrange.copy(alpha = 0.2f)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (card.isVocabulary) LingoPrimary.copy(alpha = 0.15f) else LingoStreakOrange.copy(alpha = 0.15f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (card.isVocabulary) LingoPrimary else LingoStreakOrange)
+                                )
                                 Text(
                                     text = card.title.uppercase(),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
                                     color = if (card.isVocabulary) LingoPrimaryLight else LingoStreakOrange,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 0.5.sp
                                 )
                             }
-                            Spacer(modifier = Modifier.height(24.dp))
                         }
 
-                        if (!isFlipped.value) {
-                            // --- FRONT SIDE ---
+                        // TRASH BUTTON - Allows direct deletion of vocabulary/sentences from the card
+                        IconButton(
+                            onClick = {
+                                if (card.isVocabulary) {
+                                    viewModel.deleteVocabulary(card.id)
+                                } else {
+                                    viewModel.deleteMistake(card.id)
+                                }
+                                currentIndex.value += 1
+                            },
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.05f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Usuń z bazy",
+                                tint = Color(0xFFEF4444).copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (!isFlipped.value) {
+                        // --- AWERS (KREATYWNE TŁUMACZENIE / ACTIVE RECALL CHALLENGE) ---
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
                             item {
-                                Text(
-                                    text = card.front,
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                                Spacer(modifier = Modifier.height(30.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(
-                                        imageVector = Icons.Default.Visibility,
+                                        imageVector = Icons.Default.Language,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = LingoPrimaryLight,
+                                        modifier = Modifier.size(36.dp)
                                     )
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = "Kliknij kartę, aby odwrócić i sprawdzić",
+                                        text = if (card.isVocabulary) "WYZWANIE SŁOWNICTWA AI" else "WYZWANIE TŁUMACZENIOWE AI",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = LingoPrimaryLight,
+                                        letterSpacing = 1.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Jak poprawnie wypowiedzieć to w języku obcym?",
                                         fontSize = 12.sp,
-                                        color = Color.White.copy(alpha = 0.4f),
-                                        fontWeight = FontWeight.Medium
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
-                        } else {
-                            // --- BACK SIDE (ANSWER & CONTEXT) ---
+
                             item {
-                                Text(
-                                    text = "TŁUMACZENIE / POPRAWNA WERSJA",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White.copy(alpha = 0.5f),
-                                    letterSpacing = 1.sp
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = card.back,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = LingoSuccessGreen,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.04f)),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "TŁUMACZENIE (JĘZYK POLSKI)",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color.White.copy(alpha = 0.4f),
+                                            letterSpacing = 1.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        
+                                        if (card.isVocabulary) {
+                                            if (isTranslatingVocabWord) {
+                                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = LingoPrimary)
+                                            } else {
+                                                Text(
+                                                    text = vocabWordPl ?: card.back,
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = Color.White,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        } else {
+                                            if (isTranslatingMistake) {
+                                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = LingoPrimary)
+                                            } else {
+                                                Text(
+                                                    text = mistakePl?.translatedSentence ?: "Trwa pobieranie...",
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    textAlign = TextAlign.Center,
+                                                    lineHeight = 24.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            if (card.isVocabulary) {
-                                // Vocabulary rich context
-                                if (card.hint.isNotBlank()) {
-                                    item {
-                                        Text(
-                                            text = "ZDANIE W KONTEKŚCIE:",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White.copy(alpha = 0.5f)
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "\"${card.hint}\"",
-                                            fontSize = 14.sp,
-                                            fontStyle = FontStyle.Italic,
-                                            color = Color.White,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = "POLSKIE TŁUMACZENIE KONTEKSTU:",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White.copy(alpha = 0.5f)
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        if (isTranslatingContext) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                color = LingoPrimary,
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
+                            if (card.isVocabulary && card.hint.isNotBlank()) {
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.02f)),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
                                             Text(
-                                                text = contextPl ?: "Brak tłumaczenia kontekstu",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = LingoPrimaryLight,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                                text = "PODPOWIEDŹ KONTEKSTOWA (PL)",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color.White.copy(alpha = 0.4f),
+                                                letterSpacing = 1.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            if (isTranslatingContext) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = LingoPrimary)
+                                            } else {
+                                                Text(
+                                                    text = contextPl ?: "Trwa ładowanie...",
+                                                    fontSize = 13.sp,
+                                                    fontStyle = FontStyle.Italic,
+                                                    color = Color.White.copy(alpha = 0.8f),
+                                                    textAlign = TextAlign.Center,
+                                                    lineHeight = 18.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // --- REWERS (POKAZANIE POPRAWNEJ WERSJI I DETALICZNA ANALIZA AI) ---
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            item {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "SPRAWDŹ POPRAWNĄ WERSJĘ",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = LingoSuccessGreen,
+                                        letterSpacing = 1.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                    ) {
+                                        Text(
+                                            text = if (card.isVocabulary) card.front else card.back,
+                                            fontSize = if (card.isVocabulary) 32.sp else 22.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = LingoSuccessGreen,
+                                            textAlign = TextAlign.Center,
+                                            lineHeight = if (card.isVocabulary) 38.sp else 28.sp,
+                                            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val textToSpeak = if (card.isVocabulary) card.front else card.back
+                                                val speakLang = if (card.language.isNotBlank()) card.language else "Spanish"
+                                                speechHelper.speak(textToSpeak, speakLang, "B1")
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.VolumeUp,
+                                                contentDescription = "Odsłuchaj",
+                                                tint = LingoSuccessGreen,
+                                                modifier = Modifier.size(28.dp)
                                             )
                                         }
                                     }
                                 }
-                            } else {
-                                // Mistake rich context (Polish translations and explanations)
-                                item {
-                                    Text(
-                                        text = "TŁUMACZENIE POPRAWNEGO ZDANIA:",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.5f)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    if (isTranslatingMistake) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            color = LingoPrimary,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Text(
-                                            text = mistakePl?.translatedSentence ?: "Trwa tłumaczenie...",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
-                                        )
+                            }
+
+                            if (card.isVocabulary) {
+                                if (card.hint.isNotBlank()) {
+                                    item {
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.04f)),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                        ) {
+                                            Column(modifier = Modifier.padding(16.dp)) {
+                                                Text(
+                                                    text = "UŻYCIE W ZDANIU:",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = LingoPrimaryLight,
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = "\"${card.hint}\"",
+                                                    fontSize = 15.sp,
+                                                    fontStyle = FontStyle.Italic,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color.White.copy(alpha = 0.95f)
+                                                )
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = "TŁUMACZENIE ZDANIA:",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = Color.White.copy(alpha = 0.4f),
+                                                    letterSpacing = 1.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = contextPl ?: "Brak tłumaczenia",
+                                                    fontSize = 13.sp,
+                                                    color = Color.White.copy(alpha = 0.7f)
+                                                )
+                                            }
+                                        }
                                     }
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        text = "WYJAŚNIENIE BŁĘDU (PO POLSKU):",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.5f)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    if (isTranslatingMistake) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            color = LingoPrimary,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Text(
-                                            text = mistakePl?.translatedExplanation ?: card.hint,
-                                            fontSize = 12.sp,
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
-                                        )
+                                }
+                            } else {
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.04f)),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                    ) {
+                                        Column(modifier = Modifier.padding(16.dp)) {
+                                            Text(
+                                                text = "WYJAŚNIENIE BŁĘDU (AI):",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = LingoStreakOrange,
+                                                letterSpacing = 1.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = mistakePl?.translatedExplanation ?: card.hint,
+                                                fontSize = 13.sp,
+                                                color = Color.White.copy(alpha = 0.9f),
+                                                lineHeight = 18.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Interactive Mnemonic Trigger inside card if vocabulary
+                            if (card.isVocabulary) {
+                                val v = card.rawObject as? Vocabulary
+                                val mnem = v?.let { vocab ->
+                                    mnemonics.find { m -> m.wordOrPhrase.equals(vocab.word, ignoreCase = true) }
+                                }
+                                if (mnem != null) {
+                                    item {
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7).copy(alpha = 0.08f)),
+                                            border = BorderStroke(1.dp, Color(0xFFFCD34D).copy(alpha = 0.2f))
+                                        ) {
+                                            Column(modifier = Modifier.padding(16.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("🧠", fontSize = 14.sp)
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "JAK TO SZYBKO ZAPAMIĘTAĆ?",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFFCD34D)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = mnem.association,
+                                                    fontSize = 12.sp,
+                                                    color = Color.White.copy(alpha = 0.85f),
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2973,31 +3313,30 @@ fun FlashcardsOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Action section
             if (!isFlipped.value) {
-                // Front action button
+                // Bottom Flip Button
                 Button(
                     onClick = { isFlipped.value = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp),
+                        .height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White)
+                    Icon(imageVector = Icons.Default.Visibility, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pokaż Odpowiedź 👁️", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                    Text("Pokaż odpowiedź & Analizę AI 👁️", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             } else {
-                // Back action buttons - ANKI STYLE 3 BUTTONS (Znowu, Dobrze, Łatwe)
+                // Action Rating Panel (SRS) at the bottom
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Oceń swoją odpowiedź (Anki SRS):",
+                        text = "Oceń swoją odpowiedź (SRS):",
                         fontSize = 12.sp,
                         color = Color.White.copy(alpha = 0.6f),
                         fontWeight = FontWeight.Bold,
@@ -3015,7 +3354,6 @@ fun FlashcardsOverlay(
                                 } else {
                                     viewModel.processMistakeSrsReview(card.rawObject as Mistake, rating = 1)
                                 }
-                                isFlipped.value = false
                                 currentIndex.value += 1
                             },
                             modifier = Modifier.weight(1f),
@@ -3037,7 +3375,6 @@ fun FlashcardsOverlay(
                                 } else {
                                     viewModel.processMistakeSrsReview(card.rawObject as Mistake, rating = 4)
                                 }
-                                isFlipped.value = false
                                 currentIndex.value += 1
                             },
                             modifier = Modifier.weight(1.2f),
@@ -3060,7 +3397,6 @@ fun FlashcardsOverlay(
                                 } else {
                                     viewModel.processMistakeSrsReview(card.rawObject as Mistake, rating = 5)
                                 }
-                                isFlipped.value = false
                                 currentIndex.value += 1
                             },
                             modifier = Modifier.weight(1f),
@@ -3074,6 +3410,16 @@ fun FlashcardsOverlay(
                                 Text(nextDays, fontSize = 10.sp, color = Color.White.copy(alpha = 0.8f))
                             }
                         }
+                    }
+
+                    // Hide Answer flip back button
+                    OutlinedButton(
+                        onClick = { isFlipped.value = false },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Ukryj odpowiedź 🙈", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
                     }
                 }
             }
@@ -3256,7 +3602,8 @@ fun HistorySessionCard(
 @Composable
 fun GoalsScreen(
     goal: UserGoal?,
-    viewModel: TutorViewModel
+    viewModel: TutorViewModel,
+    speechHelper: TutorSpeechHelper
 ) {
     val context = LocalContext.current
     val targetLanguage = remember { mutableStateOf(goal?.targetLanguage ?: "Spanish") }
@@ -3529,6 +3876,177 @@ fun GoalsScreen(
                                     selectedLabelColor = Color.White
                                 )
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Voice Selection Section
+        item {
+            val selectedVoicePref by viewModel.selectedVoice.collectAsStateWithLifecycle()
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Głos Lektora (Voice Profile)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = Icons.Default.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = LingoPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Wybierz charakter głosu Twojego nauczyciela AI. Dopasuj brzmienie do swoich preferencji nauki.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    val voicesList = listOf(
+                        Triple("Kore", "Firm / Stabilny", "Wyrazista, uporządkowana dykcja bez przeciągania samogłosek. Doskonała do nauki gramatyki i osłuchania się z poprawną formą."),
+                        Triple("Zephyr", "Bright / Jasny", "Energiczne, jasne i niezwykle naturalne brzmienie. Pomaga w wychwytywaniu akcentów i intonacji pytających."),
+                        Triple("Despina", "Smooth / Gładki", "Płynny, ciepły i spokojny głos średniotonowy. Bardzo miły dla ucha przy dłuższych sesjach nauki.")
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        voicesList.forEach { (name, label, desc) ->
+                            val isSelected = selectedVoicePref == name
+                            val icon = when (name) {
+                                "Kore" -> Icons.Default.Shield
+                                "Zephyr" -> Icons.Default.WbSunny
+                                "Despina" -> Icons.Default.Favorite
+                                else -> Icons.Default.Face
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) LingoPrimary.copy(alpha = 0.08f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                    )
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = if (isSelected) LingoPrimary else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { viewModel.saveVoice(name) }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) LingoPrimary.copy(alpha = 0.2f)
+                                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) LingoPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = if (isSelected) LingoPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "• $label",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isSelected) LingoPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.secondary
+                                        )
+                                        if (name == "Kore") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(LingoSecondary.copy(alpha = 0.15f), RoundedCornerShape(4.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Główny",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LingoSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = desc,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        lineHeight = 15.sp
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                // Play preview button
+                                IconButton(
+                                    onClick = {
+                                        speechHelper.stop()
+                                        val oldVoice = speechHelper.selectedVoice
+                                        speechHelper.selectedVoice = name
+                                        val sampleText = when (targetLanguage.value.lowercase()) {
+                                            "spanish" -> "Hola, me alegro de verte. Practiquemos el español juntos."
+                                            "french" -> "Bonjour, ravi de te rencontrer. Pratiquons le français ensemble."
+                                            "german" -> "Hallo, schön dich zu treffen. Lass uns zusammen Deutsch üben."
+                                            "italian" -> "Ciao, che bello conoscerti. Pratichiamo l'italiano insieme."
+                                            "japanese" -> "こんにちは、お会いできて嬉しいです。一緒に日本語を練習しましょう。"
+                                            "chinese" -> "你好，很高兴认识你。我们一起来练习中文吧。"
+                                            "korean" -> "안녕하세요, 만나서 반가워요. 우리 같이 한국어를 연습해요."
+                                            "english" -> "Hello, nice to meet you. Let's practice English together."
+                                            else -> "Hello, glad to see you. Let's practice language today."
+                                        }
+                                        speechHelper.speak(sampleText, targetLanguage.value, "B2")
+                                        speechHelper.selectedVoice = oldVoice
+                                    },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Słuchaj próbki",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -3945,6 +4463,58 @@ fun FlowRow(
     )
 }
 
+@Composable
+fun ConnectionStatusBanner(status: com.example.data.api.ConnectionStatus) {
+    if (status == com.example.data.api.ConnectionStatus.CONNECTED) return
+
+    val (bg, text, icon) = when (status) {
+        com.example.data.api.ConnectionStatus.RECONNECTING -> Triple(
+            Color(0xFFFFF3CD),
+            "Przywracanie połączenia... (Zachowano stan sesji)",
+            Icons.Default.Refresh
+        )
+        com.example.data.api.ConnectionStatus.DISCONNECTED -> Triple(
+            Color(0xFFF8D7DA),
+            "Brak połączenia z internetem. Twoje wiadomości zostaną wysłane automatycznie.",
+            Icons.Default.CloudOff
+        )
+        else -> Triple(Color.Transparent, "", Icons.Default.Info)
+    }
+
+    val textColor = when (status) {
+        com.example.data.api.ConnectionStatus.RECONNECTING -> Color(0xFF856404)
+        com.example.data.api.ConnectionStatus.DISCONNECTED -> Color(0xFF721C24)
+        else -> Color.Black
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bg)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = text,
+                color = textColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
+
 // ==========================================
 // 5. DIALOGUE CONVERSATION SCREEN (Voice & Text)
 // ==========================================
@@ -3960,12 +4530,22 @@ fun ConversationScreen(
     val isVoiceMode = remember { mutableStateOf(true) } // Defaults to Voice mode for premium voice-first immersion
     val showOnlyCorrections = remember { mutableStateOf(false) }
     val messages by viewModel.activeSessionMessages.collectAsStateWithLifecycle()
+    val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
     val kbController = LocalSoftwareKeyboardController.current
 
     val listState = rememberLazyListState()
     val isLiveCallActive = remember { mutableStateOf(false) }
     val isMuted = remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    var isCallShadowingActive by remember { mutableStateOf(false) }
+    var callShadowRecognizedText by remember { mutableStateOf<String?>(null) }
+    var callShadowErrorText by remember { mutableStateOf<String?>(null) }
+
+    var activeShadowMessageText by remember { mutableStateOf<String?>(null) }
+    var activeShadowMessageTranslation by remember { mutableStateOf<String?>(null) }
+    var activeShadowRecognizedText by remember { mutableStateOf<String?>(null) }
+    var activeShadowRecognizerErrorText by remember { mutableStateOf<String?>(null) }
 
     var onSpeechErrorRestart by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -3974,18 +4554,32 @@ fun ConversationScreen(
         TutorSpeechRecognizer(
             context = context,
             onResults = { spokenText ->
-                if (!spokenText.isNullOrBlank()) {
-                    viewModel.submitUserMessage(spokenText)
+                if (isCallShadowingActive) {
+                    callShadowRecognizedText = spokenText
+                    callShadowErrorText = null
+                } else if (activeShadowMessageText != null) {
+                    activeShadowRecognizedText = spokenText
+                    activeShadowRecognizerErrorText = null
+                } else {
+                    if (!spokenText.isNullOrBlank()) {
+                        viewModel.submitUserMessage(spokenText)
+                    }
                 }
             },
             onErrorCallback = { errorMsg, errorCode ->
                 Log.d("TutorSpeechRecognizer", "Error callback: $errorMsg ($errorCode)")
-                // Continuous mode: If we timeout or find no match, we keep the connection alive by restarting if session is still active!
-                if (isLiveCallActive.value && !isMuted.value && !isAiLoading && !speechHelper.isSpeaking) {
-                    scope.launch {
-                        delay(600) // Small delay to let speech state settle
-                        if (isLiveCallActive.value && !isMuted.value && !isAiLoading && !speechHelper.isSpeaking) {
-                            onSpeechErrorRestart?.invoke()
+                if (isCallShadowingActive) {
+                    callShadowErrorText = errorMsg
+                } else if (activeShadowMessageText != null) {
+                    activeShadowRecognizerErrorText = errorMsg
+                } else {
+                    // Continuous mode: If we timeout or find no match, we keep the connection alive by restarting if session is still active!
+                    if (isLiveCallActive.value && !isMuted.value && !isAiLoading && !speechHelper.isSpeaking) {
+                        scope.launch {
+                            delay(600) // Small delay to let speech state settle
+                            if (isLiveCallActive.value && !isMuted.value && !isAiLoading && !speechHelper.isSpeaking) {
+                                onSpeechErrorRestart?.invoke()
+                            }
                         }
                     }
                 }
@@ -4090,8 +4684,9 @@ fun ConversationScreen(
         }
     }
 
-    if (isVoiceMode.value && isLiveCallActive.value) {
-        LiveCallView(
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isVoiceMode.value && isLiveCallActive.value) {
+            LiveCallView(
             session = session,
             viewModel = viewModel,
             isAiLoading = isAiLoading,
@@ -4102,7 +4697,13 @@ fun ConversationScreen(
             isMuted = isMuted,
             isSpeechAvailable = speechRecognizer.isAvailable,
             onCloseCall = { isLiveCallActive.value = false },
-            startVoiceListening = { startVoiceListening() }
+            startVoiceListening = { startVoiceListening() },
+            isCallShadowingActive = isCallShadowingActive,
+            onCallShadowingActiveChange = { isCallShadowingActive = it },
+            callShadowRecognizedText = callShadowRecognizedText,
+            onCallShadowRecognizedTextChange = { callShadowRecognizedText = it },
+            callShadowErrorText = callShadowErrorText,
+            onCallShadowErrorTextChange = { callShadowErrorText = it }
         )
     } else {
         Column(
@@ -4111,7 +4712,9 @@ fun ConversationScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-        // Header Row
+            ConnectionStatusBanner(connectionStatus)
+            
+            // Header Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4611,6 +5214,15 @@ fun ConversationScreen(
                                         ) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = "Play voice", modifier = Modifier.size(16.dp))
                                         }
+                                        IconButton(
+                                            onClick = {
+                                                activeShadowMessageText = latestTutorMessage.originalText
+                                                activeShadowMessageTranslation = latestTutorMessage.translatedText
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Text("🗣️", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -4718,7 +5330,12 @@ fun ConversationScreen(
                                     message = msg,
                                     language = session.language,
                                     speechHelper = speechHelper,
-                                    cefrLevel = session.cefrLevel
+                                    cefrLevel = session.cefrLevel,
+                                    stressLevel = session.stressLevel,
+                                    onShadowClick = { text, translation ->
+                                        activeShadowMessageText = text
+                                        activeShadowMessageTranslation = translation
+                                    }
                                 )
                             }
                         }
@@ -4858,7 +5475,334 @@ fun ConversationScreen(
                 }
             }
         }
+
+        // Inline Shadowing Practice Card Overlay
+        if (activeShadowMessageText != null) {
+            val sentence = activeShadowMessageText!!
+            val translation = activeShadowMessageTranslation ?: ""
+            val language = session.language
+            
+            var aiTip by remember { mutableStateOf<String?>(null) }
+            var isGeneratingTip by remember { mutableStateOf(false) }
+
+            // Reset AI tips when sentence changes
+            LaunchedEffect(sentence) {
+                aiTip = null
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .clickable(enabled = true, onClick = {
+                        activeShadowMessageText = null
+                        activeShadowMessageTranslation = null
+                        activeShadowRecognizedText = null
+                        activeShadowRecognizerErrorText = null
+                        speechRecognizer.stop()
+                    }),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {}) // prevent click-through
+                        .padding(16.dp)
+                        .navigationBarsPadding(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Title and Close
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "SHADOWING PRACTICE (CIEŃ) 🗣️",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LingoPrimary,
+                                letterSpacing = 1.sp
+                            )
+                            IconButton(
+                                onClick = {
+                                    activeShadowMessageText = null
+                                    activeShadowMessageTranslation = null
+                                    activeShadowRecognizedText = null
+                                    activeShadowRecognizerErrorText = null
+                                    speechRecognizer.stop()
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // The sentence
+                        Text(
+                            text = sentence,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 24.sp
+                        )
+
+                        // The translation
+                        if (translation.isNotEmpty()) {
+                            Text(
+                                text = translation,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        // Speak and AI tips controls
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    speechHelper.speak(sentence, language, session.cefrLevel, customSpeechRate = 0.75f)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Odsłuchaj", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (!isGeneratingTip) {
+                                        isGeneratingTip = true
+                                        aiTip = null
+                                        scope.launch {
+                                            try {
+                                                aiTip = viewModel.getPronunciationTip(sentence, language)
+                                            } catch (e: Exception) {
+                                                aiTip = "Nie udało się pobrać wskazówek."
+                                            } finally {
+                                                isGeneratingTip = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isGeneratingTip,
+                                colors = ButtonDefaults.buttonColors(containerColor = LingoSecondary),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                if (isGeneratingTip) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Analiza...", fontSize = 12.sp)
+                                } else {
+                                    Icon(Icons.Default.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Wskazówki AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        // Display AI tip if available
+                        aiTip?.let { tip ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = LingoPrimary.copy(alpha = 0.05f)),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, LingoPrimary.copy(alpha = 0.15f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = tip,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp),
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        Divider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                        // Microphone user trial area
+                        val isListeningState = speechRecognizer.isListening
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isListeningState) "Słucham... powiedz to zdanie głośno! 🎙️" else "Naciśnij i mów do mikrofonu",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isListeningState) LingoPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+
+                            // 5-bar RMS Waveform
+                            if (isListeningState) {
+                                val animScale = animateFloatAsState(
+                                    targetValue = (speechRecognizer.rmsLevel + 2f).coerceIn(1f, 15f),
+                                    animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                    label = "shadow_rms"
+                                )
+                                Row(
+                                    modifier = Modifier.height(20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    repeat(5) { i ->
+                                        val factor = when (i) {
+                                            0, 4 -> 0.4f
+                                            1, 3 -> 0.7f
+                                            else -> 1.0f
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height((animScale.value * 1.5 * factor).dp.coerceAtLeast(3.dp))
+                                                .background(LingoPrimary, RoundedCornerShape(1.5.dp))
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (isListeningState) {
+                                        speechRecognizer.stop()
+                                    } else {
+                                        activeShadowRecognizedText = null
+                                        activeShadowRecognizerErrorText = null
+                                        val languageCode = when (language.lowercase()) {
+                                            "spanish" -> "es-ES"
+                                            "french" -> "fr-FR"
+                                            "german" -> "de-DE"
+                                            "italian" -> "it-IT"
+                                            "japanese" -> "ja-JP"
+                                            "chinese" -> "zh-CN"
+                                            "portuguese" -> "pt-PT"
+                                            "korean" -> "ko-KR"
+                                            "english" -> "en-US"
+                                            else -> Locale.getDefault().language
+                                        }
+                                        speechRecognizer.startListening(languageCode)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = if (isListeningState) Color.Red else LingoPrimary),
+                                modifier = Modifier.size(56.dp),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isListeningState) Icons.Default.Stop else Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+
+                        // Similarity Results
+                        activeShadowRecognizedText?.let { heard ->
+                            val cleanedHeard = heard.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+                            val cleanedTarget = sentence.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+                            
+                            val heardTokens = cleanedHeard.chunked(1).toSet()
+                            val targetTokens = cleanedTarget.chunked(1).toSet()
+                            val intersection = heardTokens.intersect(targetTokens).size
+                            val union = heardTokens.union(targetTokens).size
+                            val score = if (union > 0) ((intersection.toFloat() / union.toFloat()) * 100).toInt() else 0
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Usłyszałem: \"$heard\"",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(8.dp)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(fraction = (score / 100f).coerceIn(0f, 1f))
+                                                .background(
+                                                    if (score >= 80) Color(0xFF4CAF50)
+                                                    else if (score >= 50) Color(0xFFFFC107)
+                                                    else Color(0xFFF44336),
+                                                    RoundedCornerShape(4.dp)
+                                                )
+                                        )
+                                    }
+                                    Text(
+                                        text = "$score%",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (score >= 80) Color(0xFF4CAF50) else if (score >= 50) Color(0xFFFFC107) else Color(0xFFF44336)
+                                    )
+                                }
+
+                                val statusMsg = when {
+                                    score >= 85 -> "Wspaniały shadowing! Twoja wymowa jest idealna! 🌟"
+                                    score >= 65 -> "Świetny wynik! Prawie idealnie, próbuj dalej! 👍"
+                                    else -> "Dobra próba! Posłuchaj lektora i spróbuj jeszcze raz! 💪"
+                                }
+                                Text(
+                                    text = statusMsg,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (score >= 65) LingoSuccessGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+
+                        // Display errors
+                        activeShadowRecognizerErrorText?.let { err ->
+                            Text(
+                                text = "Błąd mikrofonu: $err. Spróbuj ponownie.",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
+}
 }
 }
 
@@ -4933,11 +5877,58 @@ fun ChatBubble(
     message: ChatMessage,
     language: String,
     speechHelper: TutorSpeechHelper,
-    cefrLevel: String = "B1"
+    cefrLevel: String = "B1",
+    stressLevel: Int = 0,
+    onShadowClick: ((String, String?) -> Unit)? = null
 ) {
     val isTutor = message.sender == "tutor"
     val showTranslation = remember { mutableStateOf(false) }
     val showCorrectionDetails = remember { mutableStateOf(false) }
+
+    // Dynamic styles based on stress level:
+    // 0 = Oaza Spokoju (greenish, relaxed)
+    // 1 = Presja Czasu (warm orange, warning)
+    // 2 = Ekstremalny Chaos & Gwar (red/fire, chaotic)
+    val cardBg = when (stressLevel) {
+        1 -> if (isTutor) Color(0xFFFFFDF5) else LingoSecondary.copy(alpha = 0.15f)
+        2 -> if (isTutor) Color(0xFFFFF8F8) else LingoStreakOrange.copy(alpha = 0.15f)
+        else -> if (isTutor) Color(0xFFF9FBF9) else LingoPrimary.copy(alpha = 0.10f)
+    }
+    
+    val cardBorder = when (stressLevel) {
+        1 -> BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.6f))
+        2 -> BorderStroke(1.5.dp, Color(0xFFE53935).copy(alpha = 0.7f))
+        else -> BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.25f))
+    }
+
+    val stressBadgeText = when (stressLevel) {
+        1 -> "⚡ Szybka Reakcja"
+        2 -> "🔥 Ekstremalny Chaos"
+        else -> "🍃 Oaza Spokoju"
+    }
+    val stressBadgeColor = when (stressLevel) {
+        1 -> Color(0xFFFFB300)
+        2 -> Color(0xFFD32F2F)
+        else -> Color(0xFF4CAF50)
+    }
+
+    // Extract ambient/sound interjections so they look like professional overlays and don't ruin reading flow
+    val bracketRegex = Regex("\\[(.*?)\\]")
+    val parenRegex = Regex("\\((.*?)\\)")
+    val ambientEvents = mutableListOf<String>()
+    bracketRegex.findAll(message.originalText).forEach { ambientEvents.add(it.groupValues[1]) }
+    parenRegex.findAll(message.originalText).forEach { match ->
+        val content = match.groupValues[1]
+        if (content.length > 3 && (content.first().isUpperCase() || content.contains("gwar") || content.contains("szum") || content.contains("głos"))) {
+            ambientEvents.add(content)
+        }
+    }
+    val cleanDialogue = message.originalText
+        .replace(bracketRegex, "")
+        .replace(parenRegex, "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .ifEmpty { message.originalText }
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -4954,9 +5945,8 @@ fun ChatBubble(
                     bottomStart = if (isTutor) 4.dp else 16.dp,
                     bottomEnd = if (isTutor) 16.dp else 4.dp
                 ),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isTutor) MaterialTheme.colorScheme.surfaceVariant else LingoPrimary.copy(alpha = 0.12f)
-                )
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     // Bubble header toolbar for translation & play sound
@@ -4965,12 +5955,29 @@ fun ChatBubble(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isTutor) "Lingo Tutor" else "You",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isTutor) LingoPrimary else LingoSecondary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (isTutor) "Lingo Tutor" else "You",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isTutor) LingoPrimary else LingoSecondary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            // Small elegant pill representing the stress environment context
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(stressBadgeColor.copy(alpha = 0.12f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = stressBadgeText,
+                                    color = stressBadgeColor,
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isTutor && message.translatedText != null) {
@@ -4984,10 +5991,18 @@ fun ChatBubble(
                             }
                             if (isTutor) {
                                 IconButton(
-                                    onClick = { speechHelper.speak(message.originalText, language, cefrLevel) },
+                                    onClick = { speechHelper.speak(message.originalText, language, cefrLevel, stressLevel = stressLevel) },
                                     modifier = Modifier.size(24.dp)
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = "Play voice", modifier = Modifier.size(16.dp))
+                                }
+                                if (onShadowClick != null) {
+                                    IconButton(
+                                        onClick = { onShadowClick(cleanDialogue, message.translatedText) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Text("🗣️", fontSize = 11.sp)
+                                    }
                                 }
                             }
                         }
@@ -4995,12 +6010,44 @@ fun ChatBubble(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
+                    // Ambient / Background Noise simulation block
+                    if (isTutor && ambientEvents.isNotEmpty()) {
+                        ambientEvents.forEach { event ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFFFFEBEE))
+                                    .border(1.dp, Color(0xFFFFCDD2), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = "Gwar",
+                                    tint = Color(0xFFD32F2F),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "DŹWIĘK W TLE: ${event.uppercase()}",
+                                    color = Color(0xFFC62828),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
                     // Text Content with highlights if corrected
                     if (!isTutor && message.isCorrected && message.correctedText != null) {
                         Column {
                             // original sentence with strikeout
                             Text(
-                                text = message.originalText,
+                                text = cleanDialogue,
                                 fontSize = 14.sp,
                                 textDecoration = TextDecoration.LineThrough,
                                 color = LingoErrorRed.copy(alpha = 0.8f)
@@ -5016,7 +6063,7 @@ fun ChatBubble(
                         }
                     } else {
                         Text(
-                            text = message.originalText,
+                            text = cleanDialogue,
                             fontSize = 15.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -5340,24 +6387,30 @@ fun LiveCallView(
     isMuted: MutableState<Boolean>,
     isSpeechAvailable: Boolean,
     onCloseCall: () -> Unit,
-    startVoiceListening: () -> Unit
+    startVoiceListening: () -> Unit,
+    isCallShadowingActive: Boolean,
+    onCallShadowingActiveChange: (Boolean) -> Unit,
+    callShadowRecognizedText: String?,
+    onCallShadowRecognizedTextChange: (String?) -> Unit,
+    callShadowErrorText: String?,
+    onCallShadowErrorTextChange: (String?) -> Unit
 ) {
     val lastUserMessage = messages.lastOrNull { !it.sender.equals("tutor", ignoreCase = true) }
     val isSpeakerOn = remember { mutableStateOf(true) }
     val manualInputText = remember { mutableStateOf("") }
+    val coroutineScope = rememberCoroutineScope()
+    val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
+
+    val bgColors = when (session.stressLevel) {
+        1 -> listOf(Color(0xFF1E1B0E), Color(0xFF2C2411), Color(0xFF3B2F16)) // Warm alert / time pressure
+        2 -> listOf(Color(0xFF240C0C), Color(0xFF351212), Color(0xFF451919)) // Chaotic red / warning
+        else -> listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)) // Standard beautiful gradient
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF0F2027),
-                        Color(0xFF203A43),
-                        Color(0xFF2C5364)
-                    )
-                )
-            )
+            .background(Brush.verticalGradient(colors = bgColors))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -5412,7 +6465,9 @@ fun LiveCallView(
                                     .size(6.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isAiLoading) Color(0xFFFFC107)
+                                        if (connectionStatus == com.example.data.api.ConnectionStatus.RECONNECTING) Color(0xFFFF9800)
+                                        else if (connectionStatus == com.example.data.api.ConnectionStatus.DISCONNECTED) Color(0xFFF44336)
+                                        else if (isAiLoading) Color(0xFFFFC107)
                                         else if (speechHelper.isSpeaking) Color(0xFFE52D27)
                                         else if (isMuted.value) Color.Gray
                                         else if (isMicListening) Color(0xFF4CAF50)
@@ -5420,7 +6475,9 @@ fun LiveCallView(
                                     )
                             )
                             Text(
-                                text = if (isAiLoading) "Myśli..." 
+                                text = if (connectionStatus == com.example.data.api.ConnectionStatus.RECONNECTING) "Reconnecting..."
+                                       else if (connectionStatus == com.example.data.api.ConnectionStatus.DISCONNECTED) "Offline"
+                                       else if (isAiLoading) "Myśli..." 
                                        else if (speechHelper.isSpeaking) "Mówi..." 
                                        else if (isMuted.value) "Mute"
                                        else if (isMicListening) "Słucha"
@@ -5488,6 +6545,46 @@ fun LiveCallView(
                     }
                 }
             }
+            
+            if (connectionStatus != com.example.data.api.ConnectionStatus.CONNECTED) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (connectionStatus == com.example.data.api.ConnectionStatus.RECONNECTING) 
+                            Color(0xFFFFB74D).copy(alpha = 0.2f) 
+                        else 
+                            Color(0xFFE57373).copy(alpha = 0.2f)
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (connectionStatus == com.example.data.api.ConnectionStatus.RECONNECTING) 
+                                Icons.Default.Refresh 
+                            else 
+                                Icons.Default.CloudOff,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (connectionStatus == com.example.data.api.ConnectionStatus.RECONNECTING) 
+                                "Przywracanie połączenia... Zachowano stan." 
+                            else 
+                                "Brak połączenia. Spróbuj mówić ponownie po przywróceniu sieci.",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
 
             // 2. GLOWING WAVEFORM (Beautiful, compact, highly visible 60.dp height!)
             Box(
@@ -5503,9 +6600,73 @@ fun LiveCallView(
                 )
             }
 
+            // ENVIRONMENTAL SIMULATION STATUS CARD
+            val envStatusTitle = when (session.stressLevel) {
+                1 -> "⚡ POZIOM STRESU: REALISTYCZNA PRESJA CZASU"
+                2 -> "🔥 POZIOM STRESU: EKSTREMALNY CHAOS I GWAR"
+                else -> "🍃 POZIOM STRESU: OAZA SPOKOJU"
+            }
+            val envStatusDesc = when (session.stressLevel) {
+                1 -> "Szybkie tempo rozmowy! Odpowiedz krótko i bez zbędnej zwłoki."
+                2 -> "Głośne otoczenie i zakłócenia! Skup się i mów głośno, pewnie i wyraźnie."
+                else -> "Całkowicie bezstresowy tryb. Spokojne tempo, sprzyjające przemyśleniu zdań."
+            }
+            val envStatusColor = when (session.stressLevel) {
+                1 -> Color(0xFFFFB300)
+                2 -> Color(0xFFE53935)
+                else -> Color(0xFF4CAF50)
+            }
+            
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = envStatusColor.copy(alpha = 0.08f)),
+                border = BorderStroke(1.dp, envStatusColor.copy(alpha = 0.25f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(envStatusColor)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = envStatusTitle,
+                            color = envStatusColor,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
+                        Text(
+                            text = envStatusDesc,
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 8.5.sp,
+                            lineHeight = 11.sp
+                        )
+                    }
+                }
+            }
+
             // MIDDLE SCROLLABLE PANEL (SUBTITLES, ACTIVE COACHING & SUFLER)
             val selectedCoachingTab = remember { mutableStateOf(0) }
             val showTranslation = remember { mutableStateOf(true) }
+
+            DisposableEffect(selectedCoachingTab.value) {
+                val isShadowing = selectedCoachingTab.value == 2
+                onCallShadowingActiveChange(isShadowing)
+                onCallShadowRecognizedTextChange(null)
+                onCallShadowErrorTextChange(null)
+                onDispose {
+                    onCallShadowingActiveChange(false)
+                }
+            }
             val latestTutorMessage = messages.lastOrNull { it.sender.equals("tutor", ignoreCase = true) }
 
             Column(
@@ -5518,6 +6679,23 @@ fun LiveCallView(
             ) {
                 // 2.5 REAL-TIME AI SUBTITLES / TRANSCRIPT CARD
                 if (latestTutorMessage != null) {
+                    val bracketRegex = Regex("\\[(.*?)\\]")
+                    val parenRegex = Regex("\\((.*?)\\)")
+                    val ambientEvents = mutableListOf<String>()
+                    bracketRegex.findAll(latestTutorMessage.originalText).forEach { ambientEvents.add(it.groupValues[1]) }
+                    parenRegex.findAll(latestTutorMessage.originalText).forEach { match ->
+                        val content = match.groupValues[1]
+                        if (content.length > 3 && (content.first().isUpperCase() || content.contains("gwar") || content.contains("szum") || content.contains("głos"))) {
+                            ambientEvents.add(content)
+                        }
+                    }
+                    val cleanDialogue = latestTutorMessage.originalText
+                        .replace(bracketRegex, "")
+                        .replace(parenRegex, "")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .ifEmpty { latestTutorMessage.originalText }
+
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -5566,15 +6744,47 @@ fun LiveCallView(
                                                 speechHelper.speak(
                                                     latestTutorMessage.originalText,
                                                     session.language,
-                                                    session.cefrLevel
+                                                    session.cefrLevel,
+                                                    stressLevel = session.stressLevel
                                                 )
                                             }
                                     )
                                 }
                             }
+
+                            // Subtitles Ambient event indicators
+                            if (ambientEvents.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                ambientEvents.forEach { event ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFFD32F2F).copy(alpha = 0.15f))
+                                            .border(1.dp, Color(0xFFE53935).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = "Chaos",
+                                            tint = Color(0xFFFF5252),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "ZAKŁÓCENIE W TLE: ${event.uppercase()}",
+                                            color = Color(0xFFFF8A80),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = latestTutorMessage.originalText,
+                                text = cleanDialogue,
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -5766,6 +6976,7 @@ fun LiveCallView(
                         ) {
                             val isTab0 = selectedCoachingTab.value == 0
                             val isTab1 = selectedCoachingTab.value == 1
+                            val isTab2 = selectedCoachingTab.value == 2
                             
                             // TAB 0: PRONUNCIATION
                             Box(
@@ -5828,6 +7039,33 @@ fun LiveCallView(
                                                 .background(Color(0xFFE52D27))
                                         )
                                     }
+                                }
+                            }
+
+                            // TAB 2: SHADOWING
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isTab2) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable { selectedCoachingTab.value = 2 }
+                                    .padding(vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.VolumeUp, 
+                                        contentDescription = null, 
+                                        tint = if (isTab2) Color(0xFFFF9800) else Color.White.copy(alpha = 0.6f), 
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "🗣️ Shadowing", 
+                                        color = if (isTab2) Color.White else Color.White.copy(alpha = 0.6f), 
+                                        fontSize = 10.sp, 
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -6143,7 +7381,7 @@ fun LiveCallView(
                                 }
                             }
 
-                        } else {
+                        } else if (selectedCoachingTab.value == 1) {
                             // TAB 1 CONTENT: GRAMMAR & SYSTEM COACHING CORRECTION
                             if (lastUserMessage != null) {
                                 if (lastUserMessage.isCorrected && !lastUserMessage.correctedText.isNullOrBlank()) {
@@ -6274,6 +7512,305 @@ fun LiveCallView(
                                     color = Color.White.copy(alpha = 0.6f),
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp
+                                )
+                            }
+                        } else {
+                            // TAB 2 CONTENT: ACTIVE SHADOWING COACHING
+                            if (latestTutorMessage != null) {
+                                val sentence = latestTutorMessage.originalText
+                                val translation = latestTutorMessage.translatedText ?: ""
+                                val language = session.language
+
+                                var isGeneratingTip by remember { mutableStateOf(false) }
+                                var aiTip by remember { mutableStateOf<String?>(null) }
+
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    // Headline
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFF9800),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Metoda Cienia (Shadowing)",
+                                            color = Color.White.copy(alpha = 0.9f),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    Text(
+                                        text = "Słuchaj uważnie lektora, a następnie powtórz to zdanie jak najdokładniej naśladując akcent i intonację.",
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp
+                                    )
+
+                                    // Target Sentence Display card
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = sentence,
+                                                color = Color.White,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                lineHeight = 20.sp,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            if (translation.isNotEmpty()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = translation,
+                                                    color = Color.White.copy(alpha = 0.6f),
+                                                    fontSize = 12.sp,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Actions: Play audio lektora, AI tips
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                speechHelper.speak(sentence, language, session.cefrLevel)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00D2FF)),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp).weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Black)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Odsłuchaj", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                if (!isGeneratingTip) {
+                                                    isGeneratingTip = true
+                                                    aiTip = null
+                                                    coroutineScope.launch {
+                                                        try {
+                                                            aiTip = viewModel.getPronunciationTip(sentence, language)
+                                                        } catch (e: Exception) {
+                                                            aiTip = "Nie udało się pobrać wskazówek."
+                                                        } finally {
+                                                            isGeneratingTip = false
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isGeneratingTip,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9800)),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp).weight(1f)
+                                        ) {
+                                            if (isGeneratingTip) {
+                                                CircularProgressIndicator(modifier = Modifier.size(12.dp), color = Color.Black, strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Default.Lightbulb, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Black)
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Wskazówki AI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                            }
+                                        }
+                                    }
+
+                                    // Display AI Tip
+                                    aiTip?.let { tip ->
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFF9800).copy(alpha = 0.1f)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFFF9800).copy(alpha = 0.2f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = tip,
+                                                fontSize = 11.sp,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(8.dp),
+                                                lineHeight = 15.sp
+                                            )
+                                        }
+                                    }
+
+                                    Divider(color = Color.White.copy(alpha = 0.1f))
+
+                                    // Shadowing Micro & Waveform
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        val isListening = isMicListening
+
+                                        Text(
+                                            text = if (isListening) "Słucham... Powtórz teraz głośno! 🎙️" else "Dotknij mikrofonu poniżej i powiedz zdanie",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isListening) Color(0xFFFF9800) else Color.White.copy(alpha = 0.5f)
+                                        )
+
+                                        if (isListening) {
+                                            val animScale = animateFloatAsState(
+                                                targetValue = (rmsLevel + 2f).coerceIn(1f, 15f),
+                                                animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                                label = "shadow_live_rms"
+                                            )
+                                            Row(
+                                                modifier = Modifier.height(16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                repeat(5) { i ->
+                                                    val factor = when (i) {
+                                                        0, 4 -> 0.4f
+                                                        1, 3 -> 0.7f
+                                                        else -> 1.0f
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(2.5.dp)
+                                                            .height((animScale.value * 1.2 * factor).dp.coerceAtLeast(3.dp))
+                                                            .background(Color(0xFFFF9800), RoundedCornerShape(1.dp))
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // The big mic button specifically for shadowing practice repetition
+                                        Button(
+                                            onClick = {
+                                                if (isListening) {
+                                                    // Toggle off
+                                                    startVoiceListening()
+                                                } else {
+                                                    onCallShadowRecognizedTextChange(null)
+                                                    onCallShadowErrorTextChange(null)
+                                                    startVoiceListening()
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color.Red else Color(0xFFFF9800)),
+                                            modifier = Modifier.size(44.dp),
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Similarity & Score Results
+                                    callShadowRecognizedText?.let { heard ->
+                                        val cleanedHeard = heard.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+                                        val cleanedTarget = sentence.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+
+                                        val heardTokens = cleanedHeard.chunked(1).toSet()
+                                        val targetTokens = cleanedTarget.chunked(1).toSet()
+                                        val intersection = heardTokens.intersect(targetTokens).size
+                                        val union = heardTokens.union(targetTokens).size
+                                        val score = if (union > 0) ((intersection.toFloat() / union.toFloat()) * 100).toInt() else 0
+
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Usłyszałem: \"$heard\"",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color.White,
+                                                textAlign = TextAlign.Center
+                                            )
+
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(6.dp)
+                                                        .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(3.dp))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxHeight()
+                                                            .fillMaxWidth(fraction = (score / 100f).coerceIn(0f, 1f))
+                                                            .background(
+                                                                if (score >= 80) Color(0xFF4CAF50)
+                                                                else if (score >= 50) Color(0xFFFFC107)
+                                                                else Color(0xFFF44336),
+                                                                RoundedCornerShape(3.dp)
+                                                            )
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "$score%",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    color = if (score >= 80) Color(0xFF4CAF50) else if (score >= 50) Color(0xFFFFC107) else Color(0xFFF44336)
+                                                )
+                                            }
+
+                                            val statusMsg = when {
+                                                score >= 85 -> "Idealna wymowa shadowing! Gratulacje! 🌟"
+                                                score >= 65 -> "Dobry wynik! Ćwicz dalej, a osiągniesz perfekcję! 👍"
+                                                else -> "Spróbuj ponownie głośno i wyraźnie! 💪"
+                                            }
+                                            Text(
+                                                text = statusMsg,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (score >= 65) Color(0xFF81C784) else Color.White.copy(alpha = 0.7f),
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    // Errors
+                                    callShadowErrorText?.let { err ->
+                                        Text(
+                                            text = "Błąd: $err",
+                                            color = Color(0xFFFF5252),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Zacznij rozmowę z Lingo Tutor, aby powtarzać po nim wypowiedzi metodą Shadowing.",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
                                 )
                             }
                         }
@@ -6497,19 +8034,15 @@ fun LatestCoachingReportCard(
 @Composable
 fun MnemonicsScreen(
     viewModel: TutorViewModel,
-    currentTab: MutableState<TutorTab>
+    currentTab: MutableState<TutorTab>,
+    speechHelper: TutorSpeechHelper
 ) {
     val mnemonics by viewModel.allMnemonics.collectAsStateWithLifecycle()
-    val stories by viewModel.allStories.collectAsStateWithLifecycle()
     val isGeneratingMnemonic by viewModel.isGeneratingMnemonic.collectAsStateWithLifecycle()
-    val isGeneratingStory by viewModel.isGeneratingStory.collectAsStateWithLifecycle()
-    val activeStory by viewModel.activeStory.collectAsStateWithLifecycle()
-    val wordTranslation by viewModel.wordTranslation.collectAsStateWithLifecycle()
-    val isTranslatingWord by viewModel.isTranslatingWord.collectAsStateWithLifecycle()
     val generatedMnemonic by viewModel.generatedMnemonic.collectAsStateWithLifecycle()
     val goal by viewModel.goal.collectAsStateWithLifecycle()
 
-    val subTabSelected = remember { mutableStateOf(2) } // Defaults to 2 (Mnemobrazki) to showcase the new feature first!
+    val subTabSelected = remember { mutableStateOf(0) } // Defaults to 0 (Talia Mnemofiszek)
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sticky Header / Tab selector
@@ -6521,34 +8054,19 @@ fun MnemonicsScreen(
             Tab(
                 selected = subTabSelected.value == 0,
                 onClick = { subTabSelected.value = 0 },
-                text = { Text("📖 Czytelnia AI", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                text = { Text("🎨 Talia Mnemofiszek (SRS)", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
             )
             Tab(
                 selected = subTabSelected.value == 1,
                 onClick = { subTabSelected.value = 1 },
                 text = { Text("🧠 Generator Mnemotechnik", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
             )
-            Tab(
-                selected = subTabSelected.value == 2,
-                onClick = { subTabSelected.value = 2 },
-                text = { Text("🎨 Talia Mnemofiszek (SRS)", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
-            )
         }
 
         when (subTabSelected.value) {
             0 -> {
-                // --- AI Reader Screen ---
-                StoryReaderTab(
-                    viewModel = viewModel,
-                    stories = stories,
-                    isGeneratingStory = isGeneratingStory,
-                    activeStory = activeStory,
-                    wordTranslation = wordTranslation,
-                    isTranslatingWord = isTranslatingWord,
-                    generatedMnemonic = generatedMnemonic,
-                    goal = goal,
-                    currentTab = currentTab
-                )
+                // --- Redesigned Interactive Talia Mnemofiszek ---
+                MnemoCardsTab(viewModel = viewModel, speechHelper = speechHelper)
             }
             1 -> {
                 // --- Mnemonic Generator Screen ---
@@ -6559,10 +8077,6 @@ fun MnemonicsScreen(
                     generatedResult = generatedMnemonic,
                     goal = goal
                 )
-            }
-            2 -> {
-                // --- Redesigned Interactive Talia Mnemofiszek ---
-                MnemoCardsTab(viewModel = viewModel)
             }
         }
     }
@@ -6579,12 +8093,103 @@ fun StoryReaderTab(
     isTranslatingWord: Boolean,
     generatedMnemonic: String?,
     goal: UserGoal?,
-    currentTab: MutableState<TutorTab>
+    currentTab: MutableState<TutorTab>,
+    speechHelper: TutorSpeechHelper
 ) {
     val context = LocalContext.current
     val showFullTranslation = remember { mutableStateOf(false) }
     val clickedWord = remember { mutableStateOf("") }
     val clickedSentence = remember { mutableStateOf("") }
+    
+    val selectedParagraphIndex = remember { mutableStateOf<Int?>(null) }
+    val selectedWordIndices = remember { mutableStateOf<List<Int>>(emptyList()) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val moshi = remember {
+        com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+    }
+
+    val vocabList = remember(activeStory?.keyVocabulary) {
+        if (activeStory == null || activeStory.keyVocabulary.isBlank()) {
+            emptyList<com.example.data.api.StoryVocabularyItem>()
+        } else {
+            try {
+                val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryVocabularyItem::class.java)
+                val adapter = moshi.adapter<List<com.example.data.api.StoryVocabularyItem>>(type)
+                val rawList = adapter.fromJson(activeStory.keyVocabulary) ?: emptyList()
+                
+                // ZASADA UNIKALNOŚCI: Filtrujemy, aby nie powtarzać tych samych zdań przykładowych dla słów
+                val uniqueSentences = mutableSetOf<String>()
+                val filteredList = mutableListOf<com.example.data.api.StoryVocabularyItem>()
+                for (item in rawList) {
+                    val cleanSentence = item.contextSentence.trim().lowercase()
+                    if (cleanSentence.isNotEmpty()) {
+                        if (!uniqueSentences.contains(cleanSentence)) {
+                            uniqueSentences.add(cleanSentence)
+                            filteredList.add(item)
+                        }
+                    } else {
+                        filteredList.add(item)
+                    }
+                }
+                filteredList
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    val translationParagraphs = remember(activeStory?.translation) {
+        if (activeStory == null || activeStory.translation.isBlank()) {
+            emptyList<String>()
+        } else {
+            activeStory.translation.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
+        }
+    }
+
+    val questionsList = remember(activeStory?.comprehensionQuestions) {
+        if (activeStory == null || activeStory.comprehensionQuestions.isBlank()) {
+            emptyList<com.example.data.api.StoryComprehensionQuestion>()
+        } else {
+            try {
+                val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryComprehensionQuestion::class.java)
+                val adapter = moshi.adapter<List<com.example.data.api.StoryComprehensionQuestion>>(type)
+                adapter.fromJson(activeStory.comprehensionQuestions) ?: emptyList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    val scenariosList: List<com.example.data.api.StoryScenario> = remember(activeStory?.scenariosJson) {
+        if (activeStory == null || activeStory.scenariosJson.isNullOrBlank()) {
+            emptyList()
+        } else {
+            try {
+                val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.api.StoryScenario::class.java)
+                val adapter = moshi.adapter<List<com.example.data.api.StoryScenario>>(type)
+                adapter.fromJson(activeStory.scenariosJson) ?: emptyList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    val activeStoryStep = remember { mutableStateOf(0) }
+    val currentQuestionIndex = remember { mutableStateOf(0) }
+    val selectedOptionIndex = remember { mutableStateOf<Int?>(null) }
+    val isAnswerSubmitted = remember { mutableStateOf(false) }
+    val score = remember { mutableStateOf(0) }
+
+    LaunchedEffect(activeStory) {
+        activeStoryStep.value = 0
+        currentQuestionIndex.value = 0
+        selectedOptionIndex.value = null
+        isAnswerSubmitted.value = false
+        score.value = 0
+    }
 
     if (activeStory == null) {
         // --- Library Mode ---
@@ -6595,15 +8200,14 @@ fun StoryReaderTab(
         val difficultyLevels = listOf("A1", "A2", "B1", "B2", "C1", "C2")
         val languages = listOf("English", "Spanish", "German", "French", "Italian", "Polish")
 
-        LazyColumn(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header Banner
-            item {
-                Card(
+            Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = LingoPrimary.copy(alpha = 0.08f))
@@ -6618,7 +8222,7 @@ fun StoryReaderTab(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Czytelnia AI (Readlang)",
+                                text = "Czytelnia AI (StoryLearning®)",
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = LingoPrimary
@@ -6626,17 +8230,15 @@ fun StoryReaderTab(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Wygeneruj krótkie opowiadania dostosowane do Twojego poziomu. Podczas czytania dotknij dowolnego słowa, aby wyświetlić precyzyjne tłumaczenie i stworzyć skojarzenie mnemotechniczne!",
+                            text = "Wygeneruj unikalne opowiadania w pełni realizujące naukową metodologię StoryLearning® Olly'ego Richardsa! Ucz się języka naturalnie poprzez wciągające historie, interaktywny słownik kontekstowy, gramatykę bez regułek, konwersacje AI i quizy utrwalające.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             lineHeight = 16.sp
                         )
                     }
                 }
-            }
 
-            // Generation Form Card
-            item {
+                // Generation Form Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -6645,7 +8247,7 @@ fun StoryReaderTab(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Generuj Opowiadanie przez AI",
+                            text = "Nowe Opowiadanie StoryLearning®",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -6754,50 +8356,44 @@ fun StoryReaderTab(
                         }
                     }
                 }
-            }
 
-            // Stories List Header
-            item {
+                // Stories List Header
                 Text(
                     text = "Moja Biblioteka Opowiadań (${stories.size})",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-            }
 
             if (stories.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "📚 Brak wygenerowanych tekstów",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Wpisz ciekawy temat u góry, a lektor AI napisze dla Ciebie dedykowaną historię!",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
+                        Text(
+                            text = "📚 Brak wygenerowanych tekstów",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Wpisz ciekawy temat u góry, a lektor AI napisze dla Ciebie dedykowaną historię!",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     }
                 }
             } else {
-                items(stories.size) { index ->
-                    val story = stories[index]
+                stories.forEach { story ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -6915,364 +8511,1570 @@ fun StoryReaderTab(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Scrollable 5-Stage StoryLearning TabRow
+                ScrollableTabRow(
+                    selectedTabIndex = activeStoryStep.value,
+                    containerColor = Color.Transparent,
+                    contentColor = LingoPrimary,
+                    edgePadding = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Tab(
+                        selected = activeStoryStep.value == 0,
+                        onClick = { activeStoryStep.value = 0 },
+                        text = { Text("📖 1. Odkrycie", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = activeStoryStep.value == 1,
+                        onClick = { activeStoryStep.value = 1 },
+                        text = { Text("🔑 2. Słownictwo", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = activeStoryStep.value == 2,
+                        onClick = { activeStoryStep.value = 2 },
+                        text = { Text("🎓 3. Gramatyka", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = activeStoryStep.value == 3,
+                        onClick = { activeStoryStep.value = 3 },
+                        text = { Text("💬 4. Praktyka", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                    Tab(
+                        selected = activeStoryStep.value == 4,
+                        onClick = { activeStoryStep.value = 4 },
+                        text = { Text("🏆 5. Konsolidacja", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Scrollable Content
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Story Title
-                    item {
-                        Text(
-                            text = activeStory.title,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            lineHeight = 28.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = LingoSuccessGreen.copy(alpha = 0.1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lightbulb,
-                                    contentDescription = null,
-                                    tint = LingoSuccessGreen,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Dotknij dowolnego słowa, aby przetłumaczyć i stworzyć skojarzenie!",
-                                    fontSize = 11.sp,
-                                    color = LingoSuccessGreen,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-
-                    // Clickable Interactive Paragraphs
-                    val paragraphs = activeStory.content.split("\n\n")
-                    items(paragraphs.size) { pIndex ->
-                        val paragraphText = paragraphs[pIndex]
-                        if (paragraphText.isNotBlank()) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    // Split words beautifully
-                                    val words = paragraphText.split(Regex("\\s+"))
-                                    androidx.compose.foundation.layout.FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.Start,
-                                        verticalArrangement = Arrangement.Top
-                                    ) {
-                                        words.forEach { rawWord ->
-                                            if (rawWord.isNotBlank()) {
-                                                val cleanWord = rawWord.replace(Regex("[.,!?;:\"'()\\-\\[\\]]"), "").trim()
-                                                val isSelected = clickedWord.value.equals(cleanWord, ignoreCase = true)
-                                                
-                                                Text(
-                                                    text = rawWord + " ",
-                                                    fontSize = 16.sp,
-                                                    lineHeight = 24.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (isSelected) LingoPrimary else MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(if (isSelected) LingoPrimary.copy(alpha = 0.15f) else Color.Transparent)
-                                                        .clickable {
-                                                            clickedWord.value = cleanWord
-                                                            clickedSentence.value = paragraphText
-                                                            viewModel.translateWordFromStory(cleanWord, paragraphText, activeStory.language)
-                                                        }
-                                                        .padding(horizontal = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Polish Translation Toggle Section
-                    item {
-                        Column {
-                            OutlinedButton(
-                                onClick = { showFullTranslation.value = !showFullTranslation.value },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text(if (showFullTranslation.value) "🙈 Ukryj Tłumaczenie PL" else "👁️ Pokaż Pełne Tłumaczenie PL")
-                            }
-
-                            if (showFullTranslation.value) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                ) {
-                                    Text(
-                                        text = activeStory.translation,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Spacer bottom
-                    item {
-                        Spacer(modifier = Modifier.height(100.dp))
-                    }
-                }
-
-                // Core Discussion Practice Button
-                Button(
-                    onClick = {
-                        // Start custom story dialogue
-                        viewModel.startNewSession("story_${activeStory.id}", activeStory.title, stressLevel = 0)
-                        currentTab.value = TutorTab.DASHBOARD
-                        android.widget.Toast.makeText(context, "Rozpoczynanie lekcji konwersacyjnej o opowiadaniu!", android.widget.Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .testTag("start_story_chat_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = LingoSecondary),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.School, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Rozmawiaj o tym opowiadaniu (AI) 💬", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // --- Floating Translator Panel overlay ---
-            if (isTranslatingWord || wordTranslation != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.3f))
-                        .clickable { viewModel.clearWordTranslation() }
-                ) {
-                    Card(
+                if (activeStoryStep.value == 0) {
+                    // --- STAGE 1: ODKRYCIE (THE STORY) ---
+                    LazyColumn(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter)
-                            .clickable(enabled = false) { /* stop propagation */ }
-                            .padding(16.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
-                            // Panel Header
+                        // Story Title
+                        item {
+                            Text(
+                                text = activeStory.title,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                lineHeight = 28.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Book,
-                                        contentDescription = null,
-                                        tint = LingoPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Tłumacz kontekstowy AI",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = LingoPrimary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.clearWordTranslation() },
-                                    modifier = Modifier.size(28.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = LingoSuccessGreen.copy(alpha = 0.1f),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(imageVector = Icons.Default.Close, contentDescription = "Zamknij", modifier = Modifier.size(18.dp))
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lightbulb,
+                                            contentDescription = null,
+                                            tint = LingoSuccessGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Dotknij słowa, by przetłumaczyć. Dotknij drugiego, by zaznaczyć całą frazę!",
+                                            fontSize = 11.sp,
+                                            color = LingoSuccessGreen,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                                
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                val isSpeakingActive = remember { mutableStateOf(false) }
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (isSpeakingActive.value) {
+                                            speechHelper.stop()
+                                            isSpeakingActive.value = false
+                                        } else {
+                                            isSpeakingActive.value = true
+                                            speechHelper.speak(activeStory.content, activeStory.language, activeStory.difficulty)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = LingoPrimary.copy(alpha = 0.1f), contentColor = LingoPrimary),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSpeakingActive.value) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                        contentDescription = "Audio lektora",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isSpeakingActive.value) "Stop" else "Czytaj", fontSize = 10.sp)
+                                }
+                            }
+                        }
+
+                        // Clickable Interactive Paragraphs
+                        val paragraphs = activeStory.content.split("\n\n")
+                        items(paragraphs.size) { pIndex ->
+                            val paragraphText = paragraphs[pIndex]
+                            if (paragraphText.isNotBlank()) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                ) {
+                                    Column {
+                                        // Header with Paragraph index and Speaker Button for immediate playback
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Akapit ${pIndex + 1}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = LingoPrimary.copy(alpha = 0.7f)
+                                            )
+                                            val isParagraphSpeaking = remember { mutableStateOf(false) }
+                                            IconButton(
+                                                onClick = {
+                                                    if (isParagraphSpeaking.value) {
+                                                        speechHelper.stop()
+                                                        isParagraphSpeaking.value = false
+                                                    } else {
+                                                        isParagraphSpeaking.value = true
+                                                        speechHelper.speak(paragraphText, activeStory.language, activeStory.difficulty)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isParagraphSpeaking.value) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                                    contentDescription = "Odsłuchaj akapit",
+                                                    tint = LingoPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                        
+                                                                                 Column(modifier = Modifier.padding(14.dp)) {
+                                             val words = paragraphText.split(Regex("\\s+"))
+                                             val wordBounds = remember { mutableStateMapOf<Int, Rect>() }
+                                             var parentLayoutCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+                                             fun findWordIndexAtOffset(offset: Offset): Int? {
+                                                 if (wordBounds.isEmpty()) return null
+                                                 for ((index, rect) in wordBounds) {
+                                                     if (rect.contains(offset)) {
+                                                         return index
+                                                     }
+                                                 }
+                                                 val wordsInSameRow = wordBounds.filter { (_, rect) ->
+                                                     offset.y >= rect.top - 16f && offset.y <= rect.bottom + 16f
+                                                 }
+                                                 if (wordsInSameRow.isNotEmpty()) {
+                                                     return wordsInSameRow.minByOrNull { (_, rect) ->
+                                                         if (offset.x < rect.left) rect.left - offset.x
+                                                         else if (offset.x > rect.right) offset.x - rect.right
+                                                         else 0f
+                                                     }?.key
+                                                 }
+                                                 return wordBounds.minByOrNull { (_, rect) ->
+                                                     val centerX = rect.left + rect.width / 2
+                                                     val centerY = rect.top + rect.height / 2
+                                                     val dx = offset.x - centerX
+                                                     val dy = offset.y - centerY
+                                                     dx * dx + dy * dy
+                                                 }?.key
+                                             }
+
+                                             androidx.compose.foundation.layout.FlowRow(
+                                                 modifier = Modifier
+                                                     .fillMaxWidth()
+                                                     .onGloballyPositioned { coords ->
+                                                         parentLayoutCoordinates = coords
+                                                     }
+                                                     .pointerInput(paragraphText) {
+                                                         awaitEachGesture {
+                                                             val down = awaitFirstDown()
+                                                             var dragStartIdx = findWordIndexAtOffset(down.position)
+                                                             var currentDragIdx = dragStartIdx
+                                                             var isDrag = false
+                                                             var change = down
+                                                             
+                                                             while (true) {
+                                                                 val event = awaitPointerEvent()
+                                                                 val anyPressed = event.changes.any { it.pressed }
+                                                                 if (!anyPressed) {
+                                                                     if (isDrag) {
+                                                                         val start = dragStartIdx
+                                                                         val end = currentDragIdx
+                                                                         if (start != null && end != null) {
+                                                                             val min = minOf(start, end)
+                                                                             val max = maxOf(start, end)
+                                                                             val range = (min..max).toList()
+                                                                             val phrase = range.map { words[it] }.joinToString(" ")
+                                                                             val cleanPhrase = phrase.replace(Regex("[.,!?;:\"'()\\-\\[\\]]"), "").trim()
+                                                                             if (cleanPhrase.isNotBlank()) {
+                                                                                 selectedParagraphIndex.value = pIndex
+                                                                                 selectedWordIndices.value = range
+                                                                                 clickedWord.value = cleanPhrase
+                                                                                 clickedSentence.value = paragraphText
+                                                                                 viewModel.translateWordFromStory(cleanPhrase, paragraphText, activeStory.language)
+                                                                             }
+                                                                         }
+                                                                     } else {
+                                                                         val clickedIdx = findWordIndexAtOffset(change.position)
+                                                                         if (clickedIdx != null) {
+                                                                             selectedParagraphIndex.value = pIndex
+                                                                             selectedWordIndices.value = listOf(clickedIdx)
+                                                                             val cleanWord = words[clickedIdx].replace(Regex("[.,!?;:\"'()\\-\\[\\]]"), "").trim()
+                                                                             clickedWord.value = cleanWord
+                                                                             clickedSentence.value = paragraphText
+                                                                             viewModel.translateWordFromStory(cleanWord, paragraphText, activeStory.language)
+                                                                         }
+                                                                     }
+                                                                     break
+                                                                 }
+                                                                 
+                                                                 val moveChange = event.changes.firstOrNull() ?: break
+                                                                 if (moveChange.position != moveChange.previousPosition) {
+                                                                     val distance = (moveChange.position - down.position).getDistance()
+                                                                     if (distance > viewConfiguration.touchSlop || isDrag) {
+                                                                         isDrag = true
+                                                                         moveChange.consume()
+                                                                         val currentOffset = moveChange.position
+                                                                         val currentIdx = findWordIndexAtOffset(currentOffset)
+                                                                         if (dragStartIdx != null && currentIdx != null) {
+                                                                             currentDragIdx = currentIdx
+                                                                             val min = minOf(dragStartIdx!!, currentIdx)
+                                                                             val max = maxOf(dragStartIdx!!, currentIdx)
+                                                                             selectedParagraphIndex.value = pIndex
+                                                                             selectedWordIndices.value = (min..max).toList()
+                                                                         }
+                                                                     }
+                                                                     change = moveChange
+                                                                 }
+                                                             }
+                                                         }
+                                                     },
+                                                 horizontalArrangement = Arrangement.Start,
+                                                 verticalArrangement = Arrangement.Top
+                                             ) {
+                                                 words.forEachIndexed { wIndex, rawWord ->
+                                                     if (rawWord.isNotBlank()) {
+                                                         val isSelected = selectedParagraphIndex.value == pIndex &&
+                                                                 selectedWordIndices.value.contains(wIndex)
+                                                         
+                                                         Text(
+                                                             text = rawWord + " ",
+                                                             fontSize = 16.sp,
+                                                             lineHeight = 24.sp,
+                                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                             color = if (isSelected) LingoPrimary else MaterialTheme.colorScheme.onSurface,
+                                                             modifier = Modifier
+                                                                 .clip(RoundedCornerShape(4.dp))
+                                                                 .background(if (isSelected) LingoPrimary.copy(alpha = 0.15f) else Color.Transparent)
+                                                                 .onGloballyPositioned { coords ->
+                                                                     parentLayoutCoordinates?.let { parent ->
+                                                                         wordBounds[wIndex] = parent.localBoundingBoxOf(coords)
+                                                                     }
+                                                                 }
+                                                                 .padding(horizontal = 2.dp)
+                                                         )
+                                                     }
+                                                 }
+                                             }
+                                         }
+                                        // Wyświetlanie pełnego tłumaczenia na język polski bezpośrednio po akapicie
+                                        val pTranslation = translationParagraphs.getOrNull(pIndex) ?: ""
+                                        if (pTranslation.isNotBlank()) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.04f))
+                                                    .padding(14.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Language,
+                                                        contentDescription = null,
+                                                        tint = LingoPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Tłumaczenie akapitu:",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = LingoPrimary
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = pTranslation,
+                                                    fontSize = 13.5.sp,
+                                                    lineHeight = 19.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Polish Translation Toggle Section
+                        item {
+                            Column {
+                                OutlinedButton(
+                                    onClick = { showFullTranslation.value = !showFullTranslation.value },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(if (showFullTranslation.value) "🙈 Ukryj Tłumaczenie PL" else "👁️ Pokaż Pełne Tłumaczenie PL")
+                                }
+
+                                if (showFullTranslation.value) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = activeStory.translation,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(modifier = Modifier.height(60.dp))
+                        }
+                    }
+                } else if (activeStoryStep.value == 1) {
+                    // --- STAGE 2: SŁOWNICTWO (VOCABULARY) ---
+                    if (vocabList.isEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text("✨ Metodologia StoryLearning®", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        Text(
+                                            "To opowiadanie nie ma jeszcze zaimportowanych materiałów StoryLearning® (Słownictwa, Gramatyki i Quizów). Pozwól AI przeanalizować tekst!",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Button(
+                                            onClick = { viewModel.upgradeStoryToStoryLearning(activeStory) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary)
+                                        ) {
+                                            Text("Upgrade do StoryLearning® 🚀")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Text(
+                                    text = "🔑 Kluczowe słownictwo w kontekście",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "Dedykowana baza zwrotów wyodrębniona z opowiadania. Kliknij głośnik, aby usłyszeć wymowę lub dodaj do słownika i wygeneruj skojarzenie mnemotechniczne.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            }
+
+                            items(vocabList.size) { index ->
+                                val item = vocabList[index]
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(text = item.word, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LingoPrimary)
+                                                Text(text = "${item.partOfSpeech} • ${item.translation}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                                            }
+                                            IconButton(
+                                                onClick = { speechHelper.speak(item.word, activeStory.language, activeStory.difficulty) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(imageVector = Icons.Default.VolumeUp, contentDescription = "Głos", tint = LingoPrimary)
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = item.contextSentence,
+                                                        fontSize = 13.sp,
+                                                        fontStyle = FontStyle.Italic,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    IconButton(
+                                                        onClick = { speechHelper.speak(item.contextSentence, activeStory.language, activeStory.difficulty) },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.VolumeUp,
+                                                            contentDescription = "Odsłuchaj zdanie",
+                                                            tint = LingoPrimary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                                
+                                                val sentenceTranslation = item.contextSentenceTranslation
+                                                if (!sentenceTranslation.isNullOrBlank()) {
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = "Polskie tłumaczenie: $sentenceTranslation",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                                    )
+                                                } else {
+                                                    // In case of old stories without translation, we allow translating the sentence on the fly using Gemini!
+                                                    val isTranslatingSentence = remember { mutableStateOf(false) }
+                                                    val loadedTranslation = remember { mutableStateOf("") }
+                                                    
+                                                    if (loadedTranslation.value.isNotBlank()) {
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Text(
+                                                            text = "Tłumaczenie PL: ${loadedTranslation.value}",
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                                        )
+                                                    } else {
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        TextButton(
+                                                            onClick = {
+                                                                isTranslatingSentence.value = true
+                                                                coroutineScope.launch {
+                                                                    try {
+                                                                        val result = com.example.data.api.TutorAiService.translateSingleWord(
+                                                                            item.contextSentence,
+                                                                            item.contextSentence,
+                                                                            activeStory.language
+                                                                        )
+                                                                        loadedTranslation.value = result.translation
+                                                                    } catch (e: Exception) {
+                                                                        loadedTranslation.value = "Nie udało się przetłumaczyć."
+                                                                    } finally {
+                                                                        isTranslatingSentence.value = false
+                                                                    }
+                                                                }
+                                                            },
+                                                            modifier = Modifier.align(Alignment.End),
+                                                            contentPadding = PaddingValues(0.dp)
+                                                        ) {
+                                                            if (isTranslatingSentence.value) {
+                                                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.dp)
+                                                            } else {
+                                                                Text("Tłumacz zdanie 🌐", fontSize = 10.sp)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val isAdded = remember { mutableStateOf(false) }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.saveStoryWordToVocabulary(item.word, item.translation, activeStory.language, item.contextSentence)
+                                                    isAdded.value = true
+                                                    Toast.makeText(context, "Słówko zapisane w słowniku!", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(8.dp),
+                                                enabled = !isAdded.value,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(imageVector = if (isAdded.value) Icons.Default.Check else Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(if (isAdded.value) "Zapisano" else "Słownik", fontSize = 11.sp)
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    viewModel.generateAndSaveMnemonic(item.word, activeStory.language)
+                                                    Toast.makeText(context, "Generowanie mnemotechniki przez AI...", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                colors = ButtonDefaults.buttonColors(containerColor = LingoSecondary),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("🧠 Skojarzenie AI", fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            if (isTranslatingWord) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                            item {
+                                Spacer(modifier = Modifier.height(60.dp))
+                            }
+                        }
+                    }
+                } else if (activeStoryStep.value == 2) {
+                    // --- STAGE 3: GRAMATYKA (GRAMMAR IN CONTEXT) ---
+                    if (activeStory.grammarExplanation.isBlank() || activeStory.grammarExplanation == "Gramatyka w kontekście uczy się bezpośrednio z tekstu.") {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    shape = RoundedCornerShape(16.dp)
                                 ) {
-                                    CircularProgressIndicator(color = LingoPrimary, modifier = Modifier.size(32.dp))
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text("AI analizuje słowo w zdaniu...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                                }
-                            } else if (wordTranslation != null) {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
+                                        Text("✨ Metodologia StoryLearning®", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                         Text(
-                                            text = clickedWord.value,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            "To opowiadanie nie ma jeszcze zaimportowanych lekcji gramatyki w kontekście. Pozwól AI przeanalizować tekst i wyciągnąć kluczowe zasady!",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            textAlign = TextAlign.Center
                                         )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        Button(
+                                            onClick = { viewModel.upgradeStoryToStoryLearning(activeStory) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary)
                                         ) {
-                                            Text(
-                                                text = wordTranslation.partOfSpeech,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                            Text("Wygeneruj Lekcję Gramatyki 🚀")
                                         }
                                     }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            item {
+                                Text(
+                                    text = "🎓 3. Gramatyka w Kontekście",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "StoryLearning® uczy gramatyki intuicyjnie na przykładach z przeczytanej historii. Oto analiza struktur z tego opowiadania:",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            }
 
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    // Main translation
-                                    Text(
-                                        text = wordTranslation.translation,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = LingoPrimary
-                                    )
-
-                                    Spacer(modifier = Modifier.height(6.dp))
-
-                                    // Context explanation
-                                    Text(
-                                        text = wordTranslation.polishExplanation,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                        lineHeight = 16.sp
-                                    )
-
-                                    if (wordTranslation.alternativeMeanings.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(10.dp))
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                ) {
+                                    Column(modifier = Modifier.padding(18.dp)) {
                                         Text(
-                                            text = "Alternatywne znaczenia:",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                            text = "Jak to działa w tym opowiadaniu:",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = LingoPrimary
                                         )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        androidx.compose.foundation.layout.FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        
+                                        // Use the beautiful, structured grammar renderer
+                                        val paragraphs = activeStory.grammarExplanation.split("\n")
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
-                                            wordTranslation.alternativeMeanings.forEach { alt ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                                                ) {
-                                                    Text(
-                                                        text = alt,
-                                                        fontSize = 10.sp,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
+                                            paragraphs.forEach { line ->
+                                                val trimmed = line.trim()
+                                                if (trimmed.isNotBlank()) {
+                                                    when {
+                                                        trimmed.startsWith("###") || trimmed.startsWith("##") || trimmed.startsWith("#") -> {
+                                                             val headerText = trimmed.replace(Regex("^#+\\s*"), "").replace("**", "")
+                                                             Spacer(modifier = Modifier.height(12.dp))
+                                                             Text(
+                                                                 text = headerText,
+                                                                 fontSize = 18.sp,
+                                                                 fontWeight = FontWeight.ExtraBold,
+                                                                 color = LingoPrimary,
+                                                                 modifier = Modifier.padding(bottom = 4.dp)
+                                                             )
+                                                        }
+                                                        trimmed.startsWith("**") && trimmed.endsWith("**") -> {
+                                                             val subText = trimmed.replace("**", "")
+                                                             Text(
+                                                                 text = subText,
+                                                                 fontSize = 15.sp,
+                                                                 fontWeight = FontWeight.Bold,
+                                                                 color = MaterialTheme.colorScheme.secondary,
+                                                                 modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                                             )
+                                                        }
+                                                        trimmed.startsWith("-") || trimmed.startsWith("*") || (trimmed.contains(".") && trimmed.substringBefore(".").toIntOrNull() != null) -> {
+                                                             val isNumbered = trimmed.substringBefore(".").toIntOrNull() != null
+                                                             val cleanText = if (isNumbered) {
+                                                                 trimmed
+                                                             } else {
+                                                                 trimmed.replace(Regex("^[-*]\\s*"), "")
+                                                             }
+                                                             
+                                                             Card(
+                                                                 modifier = Modifier.fillMaxWidth(),
+                                                                 shape = RoundedCornerShape(12.dp),
+                                                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                                             ) {
+                                                                 Row(
+                                                                     modifier = Modifier.padding(14.dp),
+                                                                     verticalAlignment = Alignment.Top
+                                                                 ) {
+                                                                     Icon(
+                                                                         imageVector = if (isNumbered) Icons.Default.CheckCircle else Icons.Default.Star,
+                                                                         contentDescription = null,
+                                                                         tint = LingoSecondary,
+                                                                         modifier = Modifier.size(18.dp).padding(top = 2.dp)
+                                                                     )
+                                                                     Spacer(modifier = Modifier.width(10.dp))
+                                                                     Text(
+                                                                         text = cleanText,
+                                                                         fontSize = 14.sp,
+                                                                         lineHeight = 20.sp,
+                                                                         color = MaterialTheme.colorScheme.onSurface
+                                                                     )
+                                                                 }
+                                                             }
+                                                        }
+                                                        trimmed.contains("\"") || trimmed.contains("„") || trimmed.contains("“") -> {
+                                                             Row(
+                                                                 modifier = Modifier
+                                                                     .fillMaxWidth()
+                                                                     .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                                                     .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                                 verticalAlignment = Alignment.CenterVertically
+                                                             ) {
+                                                                 Box(
+                                                                     modifier = Modifier
+                                                                         .width(4.dp)
+                                                                         .height(32.dp)
+                                                                         .background(LingoSecondary, RoundedCornerShape(2.dp))
+                                                                 )
+                                                                 Spacer(modifier = Modifier.width(12.dp))
+                                                                 Text(
+                                                                     text = trimmed,
+                                                                     fontSize = 14.sp,
+                                                                     fontStyle = FontStyle.Italic,
+                                                                     lineHeight = 20.sp,
+                                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                 )
+                                                             }
+                                                        }
+                                                        else -> {
+                                                             Text(
+                                                                 text = trimmed,
+                                                                 fontSize = 14.sp,
+                                                                 lineHeight = 22.sp,
+                                                                 color = MaterialTheme.colorScheme.onSurface
+                                                             )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                }
+                            }
 
-                                    Spacer(modifier = Modifier.height(16.dp))
+                            item {
+                                Spacer(modifier = Modifier.height(60.dp))
+                            }
+                        }
+                    }
+                } else if (activeStoryStep.value == 3) {
+                    // --- STAGE 4: PRAKTYKA (CONVERSATION) ---
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        item {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "💬 4. Aktywna Konwersacja & Imersyjne Scenariusze",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
 
-                                    // Buttons: Save to Vocabulary and Generate Mnemonic
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        // Save to Vocabulary button
-                                        val isSaved = remember { mutableStateOf(false) }
-                                        OutlinedButton(
-                                            onClick = {
-                                                viewModel.saveStoryWordToVocabulary(
-                                                    clickedWord.value,
-                                                    wordTranslation.translation,
-                                                    activeStory.language,
-                                                    clickedSentence.value
-                                                )
-                                                isSaved.value = true
-                                                android.widget.Toast.makeText(context, "Słówko zapisane w Twoim słowniku!", android.widget.Toast.LENGTH_SHORT).show()
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(12.dp),
-                                            enabled = !isSaved.value
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isSaved.value) Icons.Default.Check else Icons.Default.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(if (isSaved.value) "Zapisano" else "Do Słownika", fontSize = 11.sp)
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Chat,
+                                        contentDescription = null,
+                                        tint = LingoPrimary,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Rozmawiaj o Opowiadaniu z AI Lektorem",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "Rozpocznij naturalną, niezwykle angażującą dyskusję osadzoną w fabule opowiadania. Wybierz jeden z unikalnych scenariuszy ról lub dylematów moralnych generowanych w realiach historii, aby sprawdzić swoje siły!",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (scenariosList.isNotEmpty()) {
+                            item {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.generateDynamicScenariosAndQuestions(activeStory)
+                                            Toast.makeText(context, "AI generuje dodatkowe, losowe scenariusze i wyzwania gramatyczne...", Toast.LENGTH_SHORT).show()
                                         }
+                                        .testTag("generate_additional_scenarios_button"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = LingoPrimary.copy(alpha = 0.08f)),
+                                    border = BorderStroke(1.dp, LingoPrimary.copy(alpha = 0.3f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            tint = LingoPrimary,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(16.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Generator Wyzwań AI: Losuj Nowe Scenariusze 🪄",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = LingoPrimary
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "AI wygeneruje kolejny zestaw unikalnych ról, dylematów i symulacji w realiach opowiadania, aby przetestować Twoją gramatykę w nowych kontekstach!",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                lineHeight = 15.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
-                                        // Mnemonic button
+                            item {
+                                Text(
+                                    text = "Wybierz immersyjny scenariusz oparty o realia opowiadania:",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+
+                            itemsIndexed(scenariosList) { index, sc ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.startNewSession("story_${activeStory.id}_sc_${index}", sc.title, stressLevel = 0)
+                                            currentTab.value = TutorTab.DASHBOARD
+                                            Toast.makeText(context, "Rozpoczynanie lekcji: ${sc.title}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .testTag("story_scenario_card_$index"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, LingoPrimary.copy(alpha = 0.25f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = when (index % 3) {
+                                                0 -> Icons.Default.Lightbulb
+                                                1 -> Icons.Default.Person
+                                                else -> Icons.Default.Star
+                                            },
+                                            contentDescription = null,
+                                            tint = LingoPrimary,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(16.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = sc.title,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = sc.description,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                lineHeight = 16.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Default main conversation card
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.startNewSession("story_${activeStory.id}", activeStory.title, stressLevel = 0)
+                                        currentTab.value = TutorTab.DASHBOARD
+                                        Toast.makeText(context, "Rozpoczynanie ogólnej lekcji konwersacyjnej!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("start_story_chat_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Book,
+                                        contentDescription = null,
+                                        tint = LingoSecondary,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Scenariusz Główny: Rozmowa Ogólna",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Omawiaj fabułę i słownictwo bezpośrednio z lektorem Lingo bez dodatkowego kontekstu ról czy dylematów.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (scenariosList.isEmpty()) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = LingoPrimary.copy(alpha = 0.05f)),
+                                    border = BorderStroke(1.dp, LingoPrimary.copy(alpha = 0.15f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "Chcesz więcej wyzwań? 🚀",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = LingoPrimary
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Ulepsz to opowiadanie do pełnej wersji StoryLearning® (metodologia nowej generacji), aby odblokować unikalne scenariusze ról i dylematów moralnych!",
+                                            fontSize = 12.sp,
+                                            textAlign = TextAlign.Center,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                            lineHeight = 16.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Button(
+                                            onClick = { viewModel.upgradeStoryToStoryLearning(activeStory) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary)
+                                        ) {
+                                            Text("Ulepsz opowiadanie 🤖")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (activeStoryStep.value == 4) {
+                    // --- STAGE 5: KONSOLIDACJA (QUIZ) ---
+                    if (questionsList.isEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text("✨ Metodologia StoryLearning®", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        Text(
+                                            "To opowiadanie nie ma jeszcze pytań utrwalających. Pozwól AI przeanalizować historię i stworzyć dla Ciebie quiz!",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Button(
+                                            onClick = { viewModel.upgradeStoryToStoryLearning(activeStory) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary)
+                                        ) {
+                                            Text("Wygeneruj Quiz 🚀")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "🏆 5. Konsolidacja wiedzy",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Text(
+                                            text = "Zweryfikuj swoje zrozumienie tekstu. Każda odpowiedź zawiera pełne wyjaśnienie gramatyczno-leksykalne.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                    
+                                    Button(
+                                        onClick = {
+                                            viewModel.generateDynamicScenariosAndQuestions(activeStory)
+                                            Toast.makeText(context, "Generowanie dodatkowych pytań weryfikacyjnych...", Toast.LENGTH_SHORT).show()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary.copy(alpha = 0.1f), contentColor = LingoPrimary),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("generate_more_questions_btn")
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Więcej pytań 🪄", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            if (currentQuestionIndex.value < questionsList.size) {
+                                val questionItem = questionsList[currentQuestionIndex.value]
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                    ) {
+                                        Column(modifier = Modifier.padding(16.dp)) {
+                                            Text(
+                                                text = "Pytanie ${currentQuestionIndex.value + 1} z ${questionsList.size}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = LingoPrimary
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = questionItem.question,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(
+                                                    onClick = { speechHelper.speak(questionItem.question, activeStory.language, activeStory.difficulty) },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.VolumeUp,
+                                                        contentDescription = "Odsłuchaj pytanie",
+                                                        tint = LingoPrimary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(16.dp))
+
+                                            questionItem.options.forEachIndexed { optIndex, option ->
+                                                val isSelected = selectedOptionIndex.value == optIndex
+                                                val optionColor = if (isAnswerSubmitted.value) {
+                                                    if (optIndex == questionItem.answerIndex) {
+                                                        LingoSuccessGreen.copy(alpha = 0.15f)
+                                                    } else if (isSelected) {
+                                                        MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                                    }
+                                                } else {
+                                                    if (isSelected) LingoPrimary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                                }
+
+                                                val optionBorderColor = if (isAnswerSubmitted.value) {
+                                                    if (optIndex == questionItem.answerIndex) LingoSuccessGreen else if (isSelected) MaterialTheme.colorScheme.error else Color.Transparent
+                                                } else {
+                                                    if (isSelected) LingoPrimary else Color.Transparent
+                                                }
+
+                                                Card(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 4.dp)
+                                                        .clickable(enabled = !isAnswerSubmitted.value) { selectedOptionIndex.value = optIndex },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = optionColor),
+                                                    border = BorderStroke(1.dp, optionBorderColor)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(14.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        RadioButton(
+                                                            selected = isSelected,
+                                                            onClick = { if (!isAnswerSubmitted.value) selectedOptionIndex.value = optIndex },
+                                                            enabled = !isAnswerSubmitted.value,
+                                                            colors = RadioButtonDefaults.colors(selectedColor = LingoPrimary)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(text = option, fontSize = 14.sp)
+                                                    }
+                                                }
+                                            }
+
+                                            if (isAnswerSubmitted.value) {
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = LingoPrimary.copy(alpha = 0.05f),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text("Wyjasnienie PL:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LingoPrimary)
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Text(text = questionItem.explanation, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    if (!isAnswerSubmitted.value) {
                                         Button(
                                             onClick = {
-                                                viewModel.generateAndSaveMnemonic(clickedWord.value, activeStory.language)
-                                                android.widget.Toast.makeText(context, "Generowanie mnemotechniki przez AI...", android.widget.Toast.LENGTH_SHORT).show()
+                                                if (selectedOptionIndex.value != null) {
+                                                    isAnswerSubmitted.value = true
+                                                    if (selectedOptionIndex.value == questionItem.answerIndex) {
+                                                        score.value += 1
+                                                    }
+                                                }
                                             },
-                                            modifier = Modifier.weight(1.2f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = selectedOptionIndex.value != null,
                                             colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
-                                            Text("🧠 Skojarzenie AI", fontSize = 11.sp)
+                                            Text("Zatwierdź odpowiedź")
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                currentQuestionIndex.value += 1
+                                                selectedOptionIndex.value = null
+                                                isAnswerSubmitted.value = false
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text(if (currentQuestionIndex.value == questionsList.size - 1) "Zakończ quiz" else "Następne pytanie")
                                         }
                                     }
-
-                                    // Show Mnemonic if generated during translation session!
-                                    if (generatedMnemonic != null) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = LingoSecondary.copy(alpha = 0.08f),
-                                            border = BorderStroke(1.dp, LingoSecondary.copy(alpha = 0.15f))
+                                }
+                            } else {
+                                // Quiz Finished Results Card
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                                Text(
-                                                    text = "Mnemotechnika dla słówka:",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = LingoSecondary
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = generatedMnemonic,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                            Text("🎉 Quiz Zakończony!", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = LingoPrimary)
+                                            Text(
+                                                text = "Twój Wynik: ${score.value} / ${questionsList.size}",
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 24.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = when {
+                                                    score.value == questionsList.size -> "Genialnie! W pełni rozumiesz tekst i gramatykę tego opowiadania!"
+                                                    score.value >= questionsList.size / 2 -> "Bardzo dobrze! Masz dobre wyczucie tekstu."
+                                                    else -> "Dobry początek. Przeczytaj opowiadanie jeszcze raz (Krok 1) i przeanalizuj słówka (Krok 2)!"
+                                                },
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                textAlign = TextAlign.Center
+                                            )
+
+                                            Button(
+                                                onClick = {
+                                                    currentQuestionIndex.value = 0
+                                                    selectedOptionIndex.value = null
+                                                    isAnswerSubmitted.value = false
+                                                    score.value = 0
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text("Spróbuj ponownie 🔄")
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Spacer(modifier = Modifier.height(60.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isGeneratingStory) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.4f))
+                        .clickable(enabled = false) { /* stop propagation */ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        modifier = Modifier.padding(24.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = LingoPrimary,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Text(
+                                text = "Lingo AI pracuje... 🪄",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Trwa dynamiczne generowanie oraz konsolidacja nowych pytań gramatycznych i immersyjnych scenariuszy ról osadzonych w realiach opowiadania. Zaraz rozpoczniemy!",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                textAlign = TextAlign.Center,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Floating Translator Panel overlay ---
+    if (isTranslatingWord || wordTranslation != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.3f))
+                .clickable { viewModel.clearWordTranslation() }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
+                    .align(Alignment.BottomCenter)
+                    .clickable(enabled = false) { /* stop propagation */ }
+                    .padding(16.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    // Panel Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Book,
+                                contentDescription = null,
+                                tint = LingoPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Tłumacz kontekstowy AI",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LingoPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.clearWordTranslation() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Zamknij", modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (isTranslatingWord) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(color = LingoPrimary, modifier = Modifier.size(32.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("AI analizuje słowo w zdaniu...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        }
+                    } else if (wordTranslation != null) {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = clickedWord.value,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = wordTranslation.partOfSpeech,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Main translation
+                            Text(
+                                text = wordTranslation.translation,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LingoPrimary
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Context explanation
+                            Text(
+                                text = wordTranslation.polishExplanation,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                lineHeight = 16.sp
+                            )
+
+                            if (!wordTranslation.contextUsageExplanation.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = LingoPrimary.copy(alpha = 0.05f)),
+                                    border = BorderStroke(1.dp, LingoPrimary.copy(alpha = 0.15f))
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.School,
+                                                contentDescription = null,
+                                                tint = LingoPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Dlaczego użyto w tym kontekście?",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = LingoPrimary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = wordTranslation.contextUsageExplanation,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (wordTranslation.alternativeMeanings.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Alternatywne znaczenia:",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    wordTranslation.alternativeMeanings.forEach { alt ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Text(
+                                                text = alt,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Buttons: Save to Vocabulary and Generate Mnemonic
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Save to Vocabulary button
+                                val isSaved = remember { mutableStateOf(false) }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.saveStoryWordToVocabulary(
+                                            clickedWord.value,
+                                            wordTranslation.translation,
+                                            activeStory?.language ?: "",
+                                            clickedSentence.value
+                                        )
+                                        isSaved.value = true
+                                        android.widget.Toast.makeText(context, "Słówko zapisane w Twoim słowniku!", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    enabled = !isSaved.value
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSaved.value) Icons.Default.Check else Icons.Default.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isSaved.value) "Zapisano" else "Do Słownika", fontSize = 11.sp)
+                                }
+
+                                // Mnemonic button
+                                Button(
+                                    onClick = {
+                                        viewModel.generateAndSaveMnemonic(clickedWord.value, activeStory?.language ?: "")
+                                        android.widget.Toast.makeText(context, "Generowanie mnemotechniki przez AI...", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1.2f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("🧠 Skojarzenie AI", fontSize = 11.sp)
+                                }
+                            }
+
+                            // Show Mnemonic if generated during translation session!
+                            if (generatedMnemonic != null) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = LingoSecondary.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, LingoSecondary.copy(alpha = 0.15f))
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            text = "Mnemotechnika dla słówka:",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LingoSecondary
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = generatedMnemonic,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                 }
                             }
@@ -7633,7 +10435,7 @@ fun MnemonicItemCard(
 // ==========================================
 
 @Composable
-fun MnemoCardsTab(viewModel: TutorViewModel) {
+fun MnemoCardsTab(viewModel: TutorViewModel, speechHelper: TutorSpeechHelper) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     
@@ -7928,7 +10730,8 @@ fun MnemoCardsTab(viewModel: TutorViewModel) {
                         richMnemonic = richMnemonic,
                         viewModel = viewModel,
                         isGeneratingMnemonicGlobal = isGeneratingMnemonic,
-                        memoryTip = memoryTips[activeMemoryTipIndex.value]
+                        memoryTip = memoryTips[activeMemoryTipIndex.value],
+                        speechHelper = speechHelper
                     )
                 }
             }
@@ -7956,7 +10759,8 @@ fun InteractiveMnemonicCard(
     richMnemonic: com.example.data.api.RichMnemonicResponse?,
     viewModel: TutorViewModel,
     isGeneratingMnemonicGlobal: Boolean,
-    memoryTip: String
+    memoryTip: String,
+    speechHelper: TutorSpeechHelper
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -8040,19 +10844,40 @@ fun InteractiveMnemonicCard(
                     }
                 }
                 
-                // Show rating warning if review is overdue
-                val isOverdue = vocab.nextReviewTimestamp <= System.currentTimeMillis()
-                if (isOverdue && mnemonic != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color.Red.copy(alpha = 0.1f)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Show rating warning if review is overdue
+                    val isOverdue = vocab.nextReviewTimestamp <= System.currentTimeMillis()
+                    if (isOverdue && mnemonic != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Red.copy(alpha = 0.1f)
+                        ) {
+                            Text(
+                                text = "POWTÓRKA ⏳",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.Red,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    
+                    // QUICK TRASH CAN BUTTON
+                    IconButton(
+                        onClick = {
+                            viewModel.deleteVocabulary(vocab.id)
+                            Toast.makeText(context, "Słówko trwale usunięte z bazy", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Text(
-                            text = "POWTÓRKA ⏳",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.Red,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Trwale usuń",
+                            tint = Color.Red.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -8201,13 +11026,32 @@ fun InteractiveMnemonicCard(
                             color = LingoSecondary
                         )
                         
-                        Text(
-                            text = vocab.word,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black,
-                            color = LingoPrimary,
-                            textAlign = TextAlign.Center
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = vocab.word,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Black,
+                                color = LingoPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            IconButton(
+                                onClick = { speechHelper.speak(vocab.word, vocab.language, "B1") },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeUp,
+                                    contentDescription = "Odsłuchaj",
+                                    tint = LingoPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         
                         // Active testing Cloze sentence context!
                         val clozeSentence = remember(vocab.sentenceContext, vocab.word) {
@@ -8281,12 +11125,29 @@ fun InteractiveMnemonicCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = vocab.word,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = LingoPrimary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = vocab.word,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = LingoPrimary,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    IconButton(
+                                        onClick = { speechHelper.speak(vocab.word, vocab.language, "B1") },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VolumeUp,
+                                            contentDescription = "Odsłuchaj",
+                                            tint = LingoPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "🇵🇱 ${vocab.translation}",
                                     fontSize = 16.sp,
@@ -8792,6 +11653,626 @@ fun MarkdownContent(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Pobierz słownictwo z tabeli do bazy 📚", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShadowingSection(
+    viewModel: TutorViewModel,
+    speechHelper: TutorSpeechHelper,
+    vocabulary: List<Vocabulary>,
+    mistakes: List<Mistake>
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    
+    // Select state: vocabulary or mistakes
+    var mode by remember { mutableStateOf("vocab") } // "vocab" or "mistakes"
+    
+    // Currently active/practicing card item
+    var activeSentence by remember { mutableStateOf<String?>(null) }
+    var activeTranslation by remember { mutableStateOf("") }
+    var activeLanguage by remember { mutableStateOf("") }
+    
+    // AI tips state
+    var aiTip by remember { mutableStateOf<String?>(null) }
+    var isGeneratingTip by remember { mutableStateOf(false) }
+    
+    // Speech recognizer state
+    var recognizedText by remember { mutableStateOf<String?>(null) }
+    var speechRecognizerError by remember { mutableStateOf<String?>(null) }
+    
+    // We instantiate speech recognizer
+    val speechRecognizer = remember {
+        TutorSpeechRecognizer(
+            context = context,
+            onResults = { result ->
+                recognizedText = result
+                speechRecognizerError = null
+            },
+            onErrorCallback = { errorMsg, _ ->
+                speechRecognizerError = errorMsg
+            }
+        )
+    }
+    
+    DisposableEffect(Unit) {
+        onDispose {
+            speechRecognizer.shutdown()
+        }
+    }
+    
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (activeSentence == null) {
+            // Mode selector (Słówka / Moje Błędy)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { mode = "vocab" },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (mode == "vocab") LingoPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (mode == "vocab") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Book, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Moje Słówka 📚", fontWeight = FontWeight.Bold)
+                }
+                
+                Button(
+                    onClick = { mode = "mistakes" },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (mode == "mistakes") LingoPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (mode == "mistakes") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Error, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Moje Błędy ⚠️", fontWeight = FontWeight.Bold)
+                }
+            }
+            
+            // List of items
+            if (mode == "vocab") {
+                val vocabList = vocabulary.filter { it.word.isNotBlank() }
+                if (vocabList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("📚", fontSize = 48.sp)
+                            Text(
+                                "Brak słówek w bazie.",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                            Text(
+                                "Rozmawiaj na czacie lub dodaj słówka ręcznie, aby poćwiczyć ich wymowę!",
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 400.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(vocabList.size) { index ->
+                            val vocab = vocabList[index]
+                            val textToShadow = if (vocab.sentenceContext.isNotBlank()) vocab.sentenceContext else vocab.word
+                            val translationToShadow = if (vocab.polishContextTranslation.isNotBlank()) vocab.polishContextTranslation else vocab.translation
+                            
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        activeSentence = textToShadow
+                                        activeTranslation = translationToShadow
+                                        activeLanguage = vocab.language
+                                        aiTip = null
+                                        recognizedText = null
+                                        speechRecognizerError = null
+                                    },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = textToShadow,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = translationToShadow,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                    
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { viewModel.deleteVocabulary(vocab.id) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Usuń słówko",
+                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Trenuj",
+                                            tint = LingoPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Mistakes mode
+                // Focus ONLY on the correctedSentence, as required by the rules.
+                val mistakesList = mistakes.filter { it.correctedSentence.isNotBlank() }
+                if (mistakesList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("✨", fontSize = 48.sp)
+                            Text(
+                                "Brak błędów do przećwiczenia!",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                            Text(
+                                "Kiedy popełnisz błąd w rozmowie, poprawna wersja trafi tutaj automatycznie.",
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 400.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(mistakesList.size) { index ->
+                            val mistake = mistakesList[index]
+                            
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        activeSentence = mistake.correctedSentence
+                                        activeTranslation = mistake.explanation
+                                        activeLanguage = viewModel.goal.value?.targetLanguage ?: "Spanish"
+                                        aiTip = null
+                                        recognizedText = null
+                                        speechRecognizerError = null
+                                    },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mistake.correctedSentence,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = mistake.explanation,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { viewModel.deleteMistake(mistake.id) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Usuń błąd",
+                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Trenuj",
+                                            tint = LingoPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Shadowing Practice Card view
+            val sentence = activeSentence!!
+            val translation = activeTranslation
+            val language = activeLanguage
+            
+            // Back button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        activeSentence = null
+                        aiTip = null
+                        recognizedText = null
+                        speechRecognizerError = null
+                        speechRecognizer.stop()
+                    }
+                ) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Wróć")
+                }
+                Text("Wróć do listy", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            
+            // Active sentence practice card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        "POĆWICZ WYMOWĘ (SHADOWING) 🗣️",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LingoPrimary,
+                        letterSpacing = 1.2.sp
+                    )
+                    
+                    // Foreign Sentence
+                    Text(
+                        text = sentence,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 26.sp
+                    )
+                    
+                    // Translation
+                    Text(
+                        text = translation,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        lineHeight = 18.sp
+                    )
+                    
+                    // Controls Row (Odsłuchaj / Porada AI)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                speechHelper.speak(sentence, language, "B2", customSpeechRate = 0.75f)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = LingoPrimary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.VolumeUp, contentDescription = "Słuchaj", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Odsłuchaj 🔊", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        
+                        Button(
+                            onClick = {
+                                if (!isGeneratingTip) {
+                                    isGeneratingTip = true
+                                    aiTip = null
+                                    coroutineScope.launch {
+                                        try {
+                                            val tip = viewModel.getPronunciationTip(sentence, language)
+                                            aiTip = tip
+                                        } catch (e: Exception) {
+                                            aiTip = "Nie udało się pobrać wskazówek."
+                                        } finally {
+                                            isGeneratingTip = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isGeneratingTip,
+                            colors = ButtonDefaults.buttonColors(containerColor = LingoSecondary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (isGeneratingTip) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Analiza...", fontSize = 13.sp)
+                            } else {
+                                Icon(Icons.Default.Lightbulb, contentDescription = "Wskazówki", modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Wskazówki AI ✨", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    
+                    // Display AI tips if generated
+                    aiTip?.let { tip ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    "Porada od trenera wymowy:",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = LingoPrimary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = tip,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Microphone Practice Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        "TWOJA PRÓBA 🎤",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        letterSpacing = 1.2.sp
+                    )
+                    
+                    // State feedback / RMS wave
+                    if (speechRecognizer.isListening) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Słucham... powtórz zdanie powyżej!", fontSize = 13.sp, fontStyle = FontStyle.Italic, color = LingoPrimary)
+                            
+                            val rmsValue = speechRecognizer.rmsLevel
+                            val animScale = animateFloatAsState(
+                                targetValue = (rmsValue + 2f).coerceIn(1f, 15f),
+                                animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                label = "rms"
+                            )
+                            
+                            Row(
+                                modifier = Modifier.height(30.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(5) { i ->
+                                    val heightFactor = when (i) {
+                                        0, 4 -> 0.4f
+                                        1, 3 -> 0.7f
+                                        else -> 1.0f
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height((animScale.value * 2 * heightFactor).dp.coerceAtLeast(4.dp))
+                                            .background(LingoPrimary, RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Naciśnij przycisk poniżej, aby zacząć mówić.",
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        )
+                    }
+                    
+                    // Big Recording Button
+                    val isListeningState = speechRecognizer.isListening
+                    Button(
+                        onClick = {
+                            if (isListeningState) {
+                                speechRecognizer.stop()
+                            } else {
+                                recognizedText = null
+                                speechRecognizerError = null
+                                val code = when (language.lowercase()) {
+                                    "spanish", "hiszpański" -> "es-ES"
+                                    "german", "niemiecki" -> "de-DE"
+                                    "french", "francuski" -> "fr-FR"
+                                    "malaga" -> "es-ES"
+                                    else -> "es-ES"
+                                }
+                                speechRecognizer.startListening(code)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isListeningState) Color.Red else LingoPrimary
+                        ),
+                        modifier = Modifier.size(72.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isListeningState) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = if (isListeningState) "Zatrzymaj" else "Nagraj",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    
+                    // Display Recognized Text and Similarity Analysis
+                    recognizedText?.let { heard ->
+                        Divider(modifier = Modifier.padding(vertical = 8.dp))
+                        
+                        val cleanedHeard = heard.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+                        val cleanedTarget = sentence.lowercase().replace(Regex("[^a-zA-Z0-9ąęćłńóśźżäöüßñíóúáé]"), "")
+                        
+                        val heardTokens = cleanedHeard.chunked(1).toSet()
+                        val targetTokens = cleanedTarget.chunked(1).toSet()
+                        val intersection = heardTokens.intersect(targetTokens).size
+                        val union = heardTokens.union(targetTokens).size
+                        val score = if (union > 0) ((intersection.toFloat() / union.toFloat()) * 100).toInt() else 0
+                        
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "USŁYSZAŁEM:",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                            Text(
+                                text = heard,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(10.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(5.dp))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(fraction = (score / 100f).coerceIn(0f, 1f))
+                                            .background(
+                                                if (score >= 80) Color(0xFF4CAF50)
+                                                else if (score >= 50) Color(0xFFFFC107)
+                                                else Color(0xFFF44336),
+                                                RoundedCornerShape(5.dp)
+                                            )
+                                    )
+                                }
+                                Text(
+                                    text = "$score%",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = if (score >= 80) Color(0xFF4CAF50) else if (score >= 50) Color(0xFFFFC107) else Color(0xFFF44336)
+                                )
+                            }
+                            
+                            val statusMsg = when {
+                                score >= 85 -> "Fantastycznie! Twoja wymowa jest idealna! 🌟"
+                                score >= 65 -> "Bardzo dobrze! Jesteś bardzo blisko, ćwicz dalej! 👍"
+                                else -> "Dobra próba! Odsłuchaj poprawną wersję i spróbuj jeszcze raz! 💪"
+                            }
+                            Text(
+                                text = statusMsg,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                    
+                    speechRecognizerError?.let { err ->
+                        Text(
+                            text = "Błąd: $err. Spróbuj nagrać ponownie.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }

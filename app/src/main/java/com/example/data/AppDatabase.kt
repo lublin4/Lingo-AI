@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         Mnemonic::class,
         Story::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

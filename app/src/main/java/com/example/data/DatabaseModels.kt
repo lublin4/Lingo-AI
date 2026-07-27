@@ -115,5 +115,9 @@ data class Story(
     val translation: String = "",
     val language: String,
     val difficulty: String,
+    val keyVocabulary: String = "",
+    val grammarExplanation: String = "",
+    val comprehensionQuestions: String = "",
+    val scenariosJson: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )

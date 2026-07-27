@@ -13,6 +13,7 @@ class TutorApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.example.data.api.NetworkMonitor.initialize(this)
     }
 
     val database by lazy { AppDatabase.getDatabase(this) }

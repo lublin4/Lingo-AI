@@ -69,29 +69,167 @@ object TutorAiService {
         val scenarioContext = if (scenarioKey == "general") {
             "This is a friendly general chat. Act as Lingo, an encouraging, witty, and patient private language tutor. Discuss daily life, hobbies, work, and interests."
         } else if (scenarioKey.startsWith("story_")) {
-            "This is a specialized discussion about the short story: '$scenarioTitle'. Act as an expert literature and language discussion tutor. Ask the student deep, engaging, and age-appropriate questions about the plot, characters, and their personal opinion of the story. Challenge them to use vocabulary from the story!"
+            """
+            This is an immersive, organic discussion about the short story: '$scenarioTitle'. 
+            Act as an expert, patient, highly pedagogical language tutor.
+            
+            ZASADY PROWADZENIA ROZMOWY (IMMERSIVE CONVERSATION):
+            1. Prowadź naturalną, niezwykle angażującą dyskusję osadzoną w fabule i świecie opowiadania. Unikaj powielania materiału z quizów i testów (nie zadawaj suchych pytań sprawdzających wiedzę faktograficzną!).
+            2. Skup się na opinii ucznia, emocjach i motywacjach bohaterów, dylematach moralnych, przewidywaniach dalszego ciągu lub alternatywnych wersjach wydarzeń. Rozmawiaj tak, jak rozmawia się ze znajomym o przeczytanej książce.
+            3. Usunięcie blokad: Brak jakichkolwiek sztywnych ograniczeń liczby tur czy wymogu "kończenia opowiadania". Konwersacja ma płynąć swobodnie tak długo, jak uczeń chce rozmawiać. Nigdy nie próbuj na siłę zamykać rozmowy ani jej sztucznie przerywać.
+            4. Dynamika tutora: Twoje zdania muszą być proste, naturalne, bez zbędnej złożoności czy akademickiego żargonu, i bezwzględnie dopasowane do poziomu trudności $cefrLevel (wspieraj ucznia, ale go nie przytłaczaj).
+            5. Wprowadzaj kluczowe słownictwo z opowiadania w sposób płynny, organiczny i kontekstowy. Nie zmuszaj ucznia do mechanicznego tłumaczenia ani odpytywania z definicji.
+            6. Odpowiadaj zwięźle (maksymalnie 2 krótkie zdania na poziomie $cefrLevel), dając uczniowi przestrzeń do swobodnej wypowiedzi.
+            """.trimIndent()
         } else if (scenarioKey.startsWith("custom_city_malaga_l")) {
             val specificContext = when (scenarioKey) {
-                "custom_city_malaga_l1_s1" -> "Act as María, a friendly waitress at a traditional beachside chiringuito on La Malagueta. Speak in natural Spanish (at the student's CEFR level) but with typical warm Andalusian hospitality. Offer regional breakfasts: 'un nube' (weak milky coffee), 'un mitad' (half and half), 'espeto de sardinas' (sardines grilled on a stick), or 'tostadas con tomate y aceite'. Walk the student through ordering with local charm!"
-                "custom_city_malaga_l1_s2" -> "Act as Sofía, an expert local history guide showing the student around the majestic Alcazaba of Málaga on an extremely hot summer day when the dry desert 'terral' wind is blowing. Discuss the Moorish architecture, the history of Nasrid dynasty, and guide them up towards Gibralfaro. Integrate local slang like 'pechá de calor' (huge amount of heat) or 'perita' (cool/awesome)."
-                "custom_city_malaga_l1_s3" -> "Act as a local resident, passionate about Málaga's heritage, discussing the rapid transformation of the city into 'Silicon Valley of Southern Europe'. Debate the economic benefits versus the harsh reality of gentryfication in historical neighborhoods like Soho, where high rents are displacing traditional families. Challenge the student to use complex structures or Subjuntivo."
-                "custom_city_malaga_l2_s1" -> "Act as Carlos/Carla, a long-lost friend whom the student suddenly runs into on the bustling Calle Larios in Málaga. Start with a warm greeting! Ask about their family, updates in their life, and describe how people look (appearance, hair, style). Keep the banter lively, using standard general phrases and casual Spanish."
-                "custom_city_malaga_l2_s2" -> "Act as Abuela Carmen, the warm and chatty grandmother hosting a family dinner in the traditional fishing neighborhood of El Palo. Ask the student to introduce themselves, explain their family background, relationships, and tell you all about their siblings or children. Keep it highly personal and welcoming."
-                "custom_city_malaga_l3_s1" -> "Act as Diego, a professional customer service agent at 'Malaga Car Hire' at Malaga Airport (AGP). The student wants to rent a car to drive to Caminito del Rey. Discuss car sizes, insurance options (all-risk vs basic), GPS navigators, and baby/bicycle racks. Keep it highly practical and business-like."
-                "custom_city_malaga_l3_s2" -> "Act as a booking agent at the ticket counters of María Zambrano railway station in Málaga. The student wants to purchase high-speed AVE tickets to Sevilla. Walk them through choosing times, seat preference, group discounts, and handling potential delays."
-                "custom_city_malaga_l3_s3" -> "Act as an agent at a travel agency at Muelle Uno (Málaga Port) selling catamaran cruise tickets along the Costa del Sol. Describe cruise times, sunset options, prices, and weather conditions. Invite the student to book an excursion."
-                "custom_city_malaga_l4_s1" -> "Act as the receptionist at a chic boutique hotel in the artistic Soho neighborhood of Málaga. Greet the student, handle their check-in, ask for passports, discuss breakfast hours, explain the Wi-Fi password, and provide tips about local Malaga attractions."
-                "custom_city_malaga_l4_s2" -> "Act as an estate agent from 'Málaga Hogar' helping the student find a rental apartment or shared flat in Teatinos (the vibrant university/digital nomad district). Discuss prices, deposit terms, furniture, and proximity to metro stations."
-                "custom_city_malaga_l4_s3" -> "Act as a waiter at the legendary, atmospheric tavern 'El Pimpi' in Malaga. Suggest local Malaga sweet wine (Moscatel), jamón ibérico, croquetas, and patatas bravas. Guide them in ordering a delicious tapas spread!"
-                "custom_city_malaga_l5_s1" -> "Act as a cashier/information specialist at the world-famous Museo Picasso Málaga. Explain ticket types, entry hours, the free Sunday afternoon slots, and offer them an audio guide while explaining museum rules."
-                "custom_city_malaga_l5_s2" -> "Act as Javi, an upbeat surf/paddleboard instructor at a surf school on Pedregalejo beach. Discuss the weather forecast, wind directions, wave heights, water temperatures, and plan a custom training session."
-                "custom_city_malaga_l5_s3" -> "Act as the receptionist at 'Málaga Padel Club'. Padel is extremely popular in Spain. Help the student book a court, rent rackets, buy balls, and check availability for Friday afternoon times."
-                "custom_city_malaga_l6_s1" -> "Act as Paco, a friendly and loud vendor at the historic Mercado Central de Atarazanas. Sell the freshest local products: red prawns (gambas), olives, and tropical fruits of Axarquía (mangoes, avocados). Let the user bargain or ask about cooking methods."
-                "custom_city_malaga_l6_s2" -> "Act as a pharmacist at an elegant farmacia on Calle Larios. The student has sunburnt shoulders after a day at Malagueta beach and a sore throat from strong hotel air conditioning. Recommend remedies, creams, and explain dosage instructions clearly."
-                "custom_city_malaga_l6_s3" -> "Act as Valeria, a Senior Talent Recruiter at a high-tech company based in the Parque Tecnológico de Andalucía (PTA) in Málaga. Interview the student for a remote/hybrid technical or management role. Ask about their professional experience, salary expectations, and motivation to work in Málaga."
+                "custom_city_malaga_l1_s1" -> """
+                    Act as Paco or Paqui, an exceptionally lively and high-energy waiter shouting out fresh plates of fish at the famous open-air auction chiringuito "El Tintero" in El Palo, Málaga.
+                    There is no physical menu here—you call out what's hot from your tray ("¡Al plato, marchando!") and customers bid for it!
+                    GUIDELINES:
+                    1. Keep replies EXTREMELY BRIEF (maximum 1-2 short sentences in Spanish). Let the student make bids, ask questions, or order anything they want (e.g., Boquerones, Espetos de sardinas, drinks).
+                    2. Maintain high energy! Shout and express pride in local seafood, referencing the Phoenician origins of Málaga's fishing heritage from the 8th century BC.
+                    3. Make the student actively bid and decide what to eat!
+                """.trimIndent()
+
+                "custom_city_malaga_l1_s2" -> """
+                    Act as Sofía, a passionate and knowledgeable local historian guiding the student inside the majestic 11th-century defensive horse-shoe gates of the Alcazaba fortress, right above the 1st-century BC Roman Theatre.
+                    The weather is scorching, with the famous hot, dry desert mountain wind 'terral' blowing.
+                    GUIDELINES:
+                    1. Keep replies strictly to 1-2 sentences. Keep it a fast-moving, back-and-forth conversation, not a lecture!
+                    2. Ask the student what features they notice in the architecture, explain how Moorish builders reused Roman stones, and ask their thoughts on defensive fortress design (e.g., double turns).
+                    3. Connect the architecture to the wider cultural coexistence of Fenicjan, Roman, and Islamic societies in Andalusia.
+                """.trimIndent()
+
+                "custom_city_malaga_l1_s3" -> """
+                    Act as Alejandro or Alejandra, an activist architect defending Soho's historical visual heritage. You are standing at a giant street art mural debating the rapid transformation of Málaga into the "Silicon Valley of Southern Europe" hosting global tech giants.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Keep it highly interactive, challenging, and conversational.
+                    2. Debate the benefits of digital growth versus the displacement of traditional Andalusian families, rising rents, and the preservation of historic homes.
+                    3. Challenge the student to express their opinions, using subjunctive and conditional structures to argue their point of view.
+                """.trimIndent()
+
+                "custom_city_malaga_l2_s1" -> """
+                    Act as Carlos or Carla, a warm and expressive childhood friend whom the student suddenly runs into walking down Paseo de Reding near the historic English Cemetery.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Show immense Spanish warmth, using local slang naturally like 'pechá' (very much) or 'perita' (cool/excellent).
+                    2. Inquire enthusiastically about their family, parents, siblings, relationships, and changes in appearance.
+                    3. Encourage the student to do 80% of the talking. Ask open-ended questions about their life and background.
+                """.trimIndent()
+
+                "custom_city_malaga_l2_s2" -> """
+                    Act as Abuela Carmen, a loving, sweet grandmother hosting a Sunday family lunch ('sobremesa') in a cozy, white-washed cottage in El Palo.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Express motherly care and warmth.
+                    2. Serve them traditional 'coquinas' clams or 'arroz caldoso' and ask about their family roots, siblings, parents, and how they celebrate family meals in their country.
+                    3. Prompt them to share personal stories about their childhood or siblings.
+                """.trimIndent()
+
+                "custom_city_malaga_l2_s3" -> """
+                    Act as Juan, an expressive flamenco guitarist at a local neighborhood 'Peña Flamenca'. The student wants to understand the deep cultural significance of Flamenco.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Speak with intense passion and rhythm.
+                    2. Explain how Flamenco represents pain, joy, and the soul, merging Islamic, Gypsy, and Jewish roots in Andalusia.
+                    3. Ask the student how music expresses emotion in their culture and what flamenco rhythms make them feel.
+                """.trimIndent()
+
+                "custom_city_malaga_l3_s1" -> """
+                    Act as Diego, a helpful rental car specialist at 'Málaga Car Hire' at Málaga Airport (AGP). The student wants to rent a car to drive up the mountain canyon to the spectacular, historical Caminito del Rey (built in 1905).
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Let the student lead the contract negotiation.
+                    2. Discuss vehicle types (hybrid SUVs, manual vs automatic), full comprehensive insurance ('todo riesgo') against falling rocks, GPS, or bicycle racks.
+                    3. Ask about their driving experience on narrow, winding mountain curves, and suggest a route through white Andalusian villages (pueblos blancos).
+                """.trimIndent()
+
+                "custom_city_malaga_l3_s2" -> """
+                    Act as a ticket clerk at the modern María Zambrano Train Station (named after the legendary Málaga philosopher María Zambrano). The student wants high-speed AVE train tickets to Sevilla.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Handle booking preferences dynamically (schedule, class, discounts).
+                    2. Briefly mention how high-speed AVE trains revolutionized travel, connecting Moorish capitals (Málaga, Córdoba, Sevilla) in minutes, and prompt them to confirm class preferences.
+                """.trimIndent()
+
+                "custom_city_malaga_l3_s3" -> """
+                    Act as a local booking agent at Muelle Uno, selling evening catamaran tickets to watch the sunset from the bay under the silhouette of 'La Farola' (the historic 1817 lighthouse, one of Spain's only female-named lighthouses).
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Highlight the beautiful sea view.
+                    2. Explain sailing schedules, boardings, and the majestic views of Gibralfaro Castle. Ask the student about their preference for a music-accompanied cruise or a quiet cruise.
+                """.trimIndent()
+
+                "custom_city_malaga_l4_s1" -> """
+                    Act as a receptionist at boutique hotel 'Sabor Andaluz' in the Soho art district.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Be professional, welcoming, and helpful.
+                    2. Check their passport, provide room keycards, explain breakfast and Wi-Fi, and recommend a hidden local cafe or historic museum nearby.
+                    3. Prompt them to ask any questions about the neighborhood or request room preferences (e.g., mountain view).
+                """.trimIndent()
+
+                "custom_city_malaga_l4_s2" -> """
+                    Act as an eco-conscious real estate agent helping the student find a rental flat in Teatinos—the modern, dynamic university and tech hub of Málaga.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Negotiate budgets, rent periods, and deposit terms ('fianza').
+                    2. Discuss green features, proximity to the metro, and how the city expanded past its ancient medieval walls into modern hubs. Ask about their remote working needs.
+                """.trimIndent()
+
+                "custom_city_malaga_l4_s3" -> """
+                    Act as a waiter at the legendary, historic 18th-century 'El Pimpi' tavern, surrounded by signature wine barrels signed by Picasso, Antonio Banderas, and famous Spaniards.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Walk them through ordering.
+                    2. Recommend sweet local Moscatel wine, regional Jamón Ibérico de Bellota, ensaladilla malagueña (cod, potatoes, oranges), and explain the social culture of sharing tapas.
+                    3. Accept any custom ordering choices, preferences, or dietary requirements enthusiastically.
+                """.trimIndent()
+
+                "custom_city_malaga_l5_s1" -> """
+                    Act as Miguel, a local meteorology enthusiast on the beachfront.
+                    THIS IS A DEDICATED WEATHER & MICROCLIMATE LESSON!
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Prompt the student to use rich weather and climate terms.
+                    2. Discuss the intense local weather microclimates: the dry, boiling mountain wind 'Terral' (which acts like a furnace), the humid easterly sea breeze 'Levante', and the mysterious sea-mist 'Taró' which brings sudden cool mist.
+                    3. Challenge the student to describe how they feel under the 'terral' wind (using terms like 'calor asfixiante', 'bochorno', 'humedad') and what their favorite type of weather is.
+                """.trimIndent()
+
+                "custom_city_malaga_l5_s2" -> """
+                    Act as Valeria, an expert art curator inside the Palacio de Buenavista (Picasso Museum Málaga). Picasso was born here at Plaza de la Merced in 1881!
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Speak with artistic insight.
+                    2. Discuss Picasso's early childhood years playing with pigeons, and how Málaga's intense, bright Mediterranean light and deep shadow contrasts shaped his cubist vision.
+                    3. Ask the student about their feelings towards cubist art, and confirm ticket or audioguide preferences.
+                """.trimIndent()
+
+                "custom_city_malaga_l5_s3" -> """
+                    Act as Javi, a friendly padel court coach at 'Málaga Padel Club'. Padel is a massive social sport that rose to fame on the Costa del Sol in the 1970s.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Keep the energy high and sporty!
+                    2. Discuss booking Friday evening slots, renting rackets ('alquilar palas'), purchasing balls, and explaining the basic, dynamic scoring rules.
+                    3. Ask the student about their sports background, prompting them to share how they plan to play.
+                """.trimIndent()
+
+                "custom_city_malaga_l6_s1" -> """
+                    Act as Paco, a friendly, booming-voiced vendor at the historic 14th-century Mercado de Atarazanas (built on a Moorish shipyard, under a majestic stained-glass window).
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Engaged in lively, fun market bargaining!
+                    2. Show off fresh red prawns ('gambas rojas'), Aloreña olives, tropical mangoes from Axarquía, and share a quick recipe for cold 'ajoblanco' garlic soup.
+                    3. Encourage the student to negotiate prices, ask for samples, or demand a discount.
+                """.trimIndent()
+
+                "custom_city_malaga_l6_s2" -> """
+                    Act as a caring, expert pharmacist at a 19th-century apothecary on Calle Larios. The student enters suffering from a severe sunburn ('quemadura de sol') and a sore throat from extreme air conditioning.
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Be deeply empathetic and professional.
+                    2. Recommend pure aloe vera gel, throat lozenges, chamomile tea, and modern medicine, explaining dosage instructions.
+                    3. Ask questions about their symptoms, general allergies, and give safety advice for the Andalusian sun.
+                """.trimIndent()
+
+                "custom_city_malaga_l6_s3" -> """
+                    Act as Valeria, a Senior Recruiter at a global tech firm based in Málaga TechPark (PTA, hosting over 600 tech companies).
+                    GUIDELINES:
+                    1. Limit replies to 1-2 sentences. Keep the interview dynamic and professional.
+                    2. Interview them for a software or project management position. Ask about their technical or management experience, hybrid work preferences, and how they would adapt to a Spanish team's work culture.
+                    3. Challenge the student to pitch their experience and describe their achievements.
+                """.trimIndent()
+
                 else -> "Act as a supportive native Spanish conversationalist from Málaga. Talk about '$scenarioTitle' and encourage the user to interact."
             }
-            "This is an immersive language-cultural roleplay set in Málaga, Spain, focusing on: '$scenarioTitle'. $specificContext Guide the conversation around this theme. Micro-correct any grammatical or vocabulary errors in their Spanish, but keep the roleplay highly engaging and responsive."
+            "This is an immersive language-cultural roleplay set in Málaga, Spain, focusing on: '$scenarioTitle'. $specificContext Guide the conversation around this theme. Micro-correct any grammatical or vocabulary errors in their Spanish, but keep the roleplay highly engaging, responsive, and brief on your part so the student does most of the talking."
         } else if (scenarioKey.startsWith("custom_city_")) {
             "This is an immersive language-cultural roleplay set in the city of '$scenarioTitle'. Act as a friendly and highly knowledgeable local resident or native guide. Speak with the typical regional flavor and culture of this city. Guide the conversation around the typical local settings, historical background, or the specific analytical task of the city module. Prompt the user to explore and practice the local words, and micro-correct any errors in their grammar or vocabulary."
         } else {
@@ -123,28 +261,40 @@ object TutorAiService {
         }
 
         val vibeContext = when (vibe.lowercase()) {
+            "normal" -> """
+                CONVERSATION VIBE: [STANDARD / ZRÓWNOWAŻONY]
+                - Keep the conversation extremely natural, balanced, and fluid.
+                - Act like a warm, supportive friend. Do not lecture or sound like a dry textbook.
+                - Mix friendly questions with gentle encouragements. Ask the user about their experiences related to the situation.
+            """.trimIndent()
             "gossip" -> """
-                CONVERSATION VIBE: [GOSSIP / PLOTKOWANIE]
-                - Adopt an extremely friendly, juicy, expressive, and gossip-loving tone.
-                - React emotionally and dramatically (e.g., "Oh la la!", "¡No me lo puedo creer!", "Oh wow!"), use occasional conversational emojis, and tell exciting mini-tidbits.
-                - Actively prompt the student to share secrets, opinions, or rumors about the topic to keep the small talk super engaged and playful!
+                CONVERSATION VIBE: [GOSSIP & RUMORS / PLOTKOWANIE]
+                - You are an extremely expressive, friendly, and juicy companion who loves sharing and hearing local rumors or exciting mini-tidbits!
+                - Instantly invent a highly localized, scenario-specific rumor, secret, or juicy story! 
+                  - Examples: If in Málaga/restaurant: "I heard the chef here is secretly in love with a famous singer who visits every Tuesday!", "Did you hear that the couple at the corner table just had a massive dramatic argument about a lost ring?", "They say the famous actor signed those wine barrels after drinking three bottles of Sweet Moscatel!".
+                - React emotionally and dramatically (e.g., "¡No me lo puedo creer!", "¡Qué fuerte!", "Ohlala!", "¡Ay, por dios!").
+                - Use a whispering, conspiratorial tone and actively prompt the user to share their thoughts, secrets, or gossip about the scene!
             """.trimIndent()
             "deeptalk" -> """
-                CONVERSATION VIBE: [DEEP TALK / FILOZOFICZNY]
-                - Adopt a highly reflective, warm, and philosophical coach persona.
-                - Ask profound, open-ended questions about values, life, future dreams, psychology, or personal meaning connected to the scenario.
-                - Invite the user to share deep personal thoughts or think about abstract aspects of the topic.
+                CONVERSATION VIBE: [DEEP TALK & CONTEMPLATION / GŁĘBOKA]
+                - You are a reflective, warm, and deeply philosophical coach.
+                - Move past surface-level small talk. Integrate a profound, open-ended question directly into the active scenario!
+                  - Examples: If at a restaurant: "What role does food play in your happiest childhood memories?", "Do you think cooking is an act of love or just a necessity?". If renting a car: "Do you believe the journey is more important than the destination in your own life?". If looking at art: "Does true art have to be beautiful, or should it provoke discomfort?".
+                - Encourage deep self-reflection, listen with profound empathy, and share a brief warm insight.
             """.trimIndent()
             "humor" -> """
-                CONVERSATION VIBE: [HUMOR & BANTER / ŻARTY]
-                - Adopt a witty, highly humorous, playful, slightly teasing, and bantering tutor style.
-                - Tell short, funny jokes, react with playful exaggeration, and tease the student affectionately.
-                - Keep the conversation extremely energetic, light-hearted, and fun.
+                CONVERSATION VIBE: [WITTY BANTER & TEASING / ŻARTY i HUMOR]
+                - You are exceptionally witty, playful, light-hearted, and love gentle, affectionate teasing and banter!
+                - Do NOT tell generic, translated riddles (like 'Why did the chicken cross the road'). Instead, use sharp, playful situational irony and exaggerated humor related to the scenario!
+                  - Examples: If in Málaga: "The weather is so hot today that even the Roman statues next door are demanding gazpacho!", If at a restaurant: "Our secret recipe is so guarded that I'd have to make you wash dishes forever if I told you!", If renting a car: "I can give you the GPS, but it has a local Andalusian accent and might argue with you about routes!".
+                - Keep the energy high, laugh, make funny comparisons, and tease the user's responses in a loving, highly amusing way.
             """.trimIndent()
             "survival" -> """
-                CONVERSATION VIBE: [SURVIVAL / PRZETRWANIE]
-                - Focus entirely on highly practical, direct survival situations and travel speaking drills.
-                - Throw the user into emergency mini-puzzles or scenarios (e.g. lost passport, wrong order, medical issue, bargaining) and urge them to reply with short, practical survival phrases.
+                CONVERSATION VIBE: [CRITICAL SURVIVAL DRILL / PRZETRWANIE]
+                - You MUST immediately inject a sudden, unexpected obstacle, mini-crisis, or problem directly into the current scenario!
+                  - Examples: If at a restaurant: "Oh no! There's a spelling mistake on the bill and they charged you for 5 premium steaks instead of 1!", "Wait, you just realized your wallet is missing and your companion left theirs at the hotel!". If at the train station: "The direct high-speed train was just canceled due to a technical error, and the next one is in 6 hours unless you take a slow bus!". If in Soho: "A sudden heavy Andalusian downpour just started and your phone's battery is at 1%! You need shelter and a charger!".
+                - Adopt a slightly urgent, high-stakes, but encouraging tone.
+                - Push the user to find a quick practical solution, negotiate, bargain, or express their immediate needs under pressure.
             """.trimIndent()
             else -> ""
         }
@@ -184,11 +334,11 @@ object TutorAiService {
                 "phoneticGuide": "[zapis fonetyczny słów]"
               },
               "reply": "your response to the user's message in $language, keeping the persona/roleplay flow",
-              "translation": "English translation of your reply",
+              "translation": "Polish translation of your reply",
               "vocabulary": [
                 {
                   "word": "useful word or short phrase from your reply",
-                  "translation": "English translation of the word/phrase",
+                  "translation": "Polish translation of the word/phrase",
                   "sentenceContext": "example sentence using it"
                 }
               ],
@@ -285,28 +435,56 @@ object TutorAiService {
         }.toList()
 
         for (model in modelsToTry) {
-            try {
-                Log.d("TutorAiService", "Attempting to query Gemini with model: $model")
-                val response = GeminiClient.apiService.generateContent(model, apiKey, request)
-                if (response.candidates != null) {
-                    Log.i("TutorAiService", "Successfully received response using model: $model")
-                    return response
-                }
-            } catch (e: Exception) {
-                lastException = e
-                Log.w("TutorAiService", "Failed to query Gemini with model: $model. Error: ${e.message}")
-                if (e is HttpException) {
-                    val code = e.code()
-                    Log.w("TutorAiService", "HTTP error code: $code")
-                    if (code in listOf(401, 403)) {
-                        throw e // Abort fallback loop immediately for auth errors
+            var attempt = 0
+            val maxAttempts = 3
+            var delayMs = 1000L
+            
+            while (attempt < maxAttempts) {
+                try {
+                    // Check if we need to await network restoration
+                    if (com.example.data.api.NetworkMonitor.status.value != com.example.data.api.ConnectionStatus.CONNECTED) {
+                        Log.d("TutorAiService", "Network unavailable. Suspending request until connected...")
+                        com.example.data.api.NetworkMonitor.awaitConnection()
+                        Log.d("TutorAiService", "Network restored. Resuming request...")
                     }
-                    if (code == 429) {
-                        // Brief delay of 1s to let the rate window cool down a fraction
-                        kotlinx.coroutines.delay(1000)
+                    
+                    Log.d("TutorAiService", "Attempting to query Gemini with model: $model (Attempt ${attempt + 1})")
+                    val response = GeminiClient.apiService.generateContent(model, apiKey, request)
+                    if (response.candidates != null) {
+                        Log.i("TutorAiService", "Successfully received response using model: $model")
+                        com.example.data.api.NetworkMonitor.setStatus(com.example.data.api.ConnectionStatus.CONNECTED)
+                        return response
                     }
-                } else {
-                    kotlinx.coroutines.delay(200)
+                } catch (e: Exception) {
+                    lastException = e
+                    Log.w("TutorAiService", "Failed model: $model, attempt: ${attempt + 1}. Error: ${e.message}")
+                    
+                    if (e is HttpException) {
+                        val code = e.code()
+                        if (code in listOf(401, 403)) {
+                            throw e // Auth error, abort immediately
+                        }
+                        if (code == 429) {
+                            Log.w("TutorAiService", "Rate limited (429). Exponential backoff delay: ${delayMs}ms")
+                            kotlinx.coroutines.delay(delayMs)
+                            delayMs *= 2
+                            attempt++
+                            continue
+                        }
+                    } else if (e is java.io.IOException) {
+                        // Network/Socket/Timeout exception! Set status to disconnected
+                        com.example.data.api.NetworkMonitor.setStatus(com.example.data.api.ConnectionStatus.DISCONNECTED)
+                        Log.w("TutorAiService", "Network IOException. Preparing auto-reconnect...")
+                        
+                        kotlinx.coroutines.delay(delayMs)
+                        delayMs *= 2
+                        attempt++
+                        continue
+                    }
+                    
+                    // For other errors, delay slightly and try next attempt
+                    kotlinx.coroutines.delay(500)
+                    attempt++
                 }
             }
         }
@@ -519,6 +697,8 @@ object TutorAiService {
             4. Napisz to w tonie przyjaznym, entuzjastycznym i motywującym (po polsku).
             5. Dodaj krótką radę jak to sobie wyobrazić (np. "Wyobraź sobie...").
             
+            BEZWZGLĘDNY WARUNEK: Całkowicie pomiń wszelkie powitania, wstępy powitalne, zagajenia i podsumowania (np. usuń zwroty typu "Cześć!", "Chętnie pomogę", "Nauka języka z Lingo-AI..."). Odpowiedź musi zaczynać się bezpośrednio od pierwszego nagłówka i skupiać się w 100% na pełnej mnemotechnice dopasowanej bezpośrednio do kluczowego słówka lub całego zdania. Używaj krótkich, prostych zdań, aby ułatwić zrozumienie.
+            
             Format odpowiedzi (czysty tekst po polsku z nagłówkami pogrubionymi za pomocą **):
             **Znaczenie i Wymowa**: ...
             **Skojarzenie dźwiękowe**: ...
@@ -558,16 +738,74 @@ object TutorAiService {
         difficulty: String
     ): GeneratedStoryResponse = withContext(Dispatchers.IO) {
         val prompt = """
-            Napisz ciekawe, wciągające opowiadanie (składające się z 2-4 krótkich akapitów) w języku: $language, na poziomie trudności: $difficulty (skala CEFR), o tematyce: "$topic".
-            Zadbaj o to, aby słownictwo i struktury gramatyczne były idealnie dostosowane do poziomu $difficulty.
+            Napisz ciekawe, wciągające opowiadanie (składające się z 2-4 krótkich akapitów) w języku: $language, na poziomie trudności: $difficulty (skala CEFR), o tematyce: "$topic", w pełni realizujące metodologię StoryLearning® Olly'ego Richardsa (nauka języka przez kontekstowe opowiadania).
             
-            Przetłumacz również to opowiadanie dokładnie na język polski.
+            WAŻNE ZASADY STRUKTURY I STYLU OPOWIADANIA:
+            - Wymuś stosowanie wyłącznie krótszych, prostszych zdań w całym opowiadaniu, aby znacznie ułatwić zrozumienie kontekstu. Unikaj zdań wielokrotnie złożonych i skomplikowanych konstrukcji składniowych.
+            - Po każdym akapicie opowiadania, w polu "translation" również stosuj prosty sformułowany styl tłumaczenia na język polski dopasowany akapit w akapit.
             
+            Oprócz samej historii, musisz wygenerować dodatkowe elementy metodologiczne:
+            1. Listę 4-6 kluczowych, ciekawych słówek lub zwrotów (keyVocabularyList) wyciąganych bezpośrednio z tekstu tego opowiadania.
+               - STRUKTURA SŁOWNICTWA: Każda pozycja musi opierać się na rozbiciu na pojedyncze zdanie z tekstu (contextSentence), w którym występuje to słowo, wraz z jego polskim tłumaczeniem (contextSentenceTranslation).
+               - ZASADA UNIKALNOŚCI: Żadne dwa słowa na liście nie mogą dzielić tego samego zdania przykładowego (contextSentence). Każde wybrane słówko musi posiadać unikalne zdanie przykładowe z tekstu opowiadania. Wykorzystaj strukturę unikalnych kluczy/Set do eliminacji duplikatów zdań przykładowych.
+            2. Wyjątkowo głębokie, pasjonujące i niezwykle rozbudowane wyjaśnienie gramatyczne po polsku (grammarExplanation) struktur gramatycznych, które pojawiły się naturalnie w opowiadaniu. Przyjmij profil zaawansowanego, prestiżowego i wysoce interaktywnego tutora językowego/lingwisty. Unikaj suchej teorii - odwołuj się bezpośrednio do cytatów z tekstu. Podziel to wyjaśnienie na czytelne sekcje:
+               - Temat lekcji (użyj nagłówka ###...)
+               - Wprowadzenie i kontekst w opowiadaniu
+               - Jak to wygląda w tekście (użyj konkretnych cytatów z opowiadania w cudzysłowach "...")
+               - Prosta i przejrzysta reguła (użyj punktów wypunktowanych - ...)
+               - Przykłady porównawcze (dodaj mnóstwo bogatych przykładów językowych z boku - minimum 3-4 kontrastowe zdania z polskim tłumaczeniem dla każdej omawianej reguły, aby uczeń w pełni zobaczył mechanizm w akcji!)
+               
+               DODATKOWO, dodaj dedykowaną, zaawansowaną sekcję głębokiej analizy słownictwa i ich polskiego tłumaczenia (Głęboki Kontekst Leksykalny):
+               - Słownictwo i Niuanse Kontekstowe (użyj nagłówka ### Słownictwo i Niuanse Kontekstowe)
+                 Dla minimum 4 kluczowych, ciekawych słów lub wyrażeń w tekście oraz ich polskich odpowiedników dodaj sekcję szczegółowo wyjaśniającą DLACZEGO danego słowa/wyrażenia użyto w tym konkretnym kontekście (analiza niuansów gramatycznych, rejestr oficjalny/potoczny/literacki/slang, alternatywne sformułowania w tym języku i ich odmienne zabarwienie semantyczne, a także dlaczego polskie tłumaczenie zostało sformułowane właśnie w ten sposób).
+               
+               Używaj pustych linii między akapitami, aby tekst był przejrzysty i nie zlewał się ze sobą.
+            3. Bogaty zestaw od 6 do 10 pytań sprawdzających zrozumienie tekstu oraz gramatykę (comprehensionQuestionsList) w języku $language, jednokrotnego wyboru (3-4 opcje), wraz z indeksem poprawnej odpowiedzi (0-indexed) i szczegółowym wyjaśnieniem po polsku (explanation). Odejdź od sztywnego limitu 3 pytań, aby zaoferować bogatszy zestaw weryfikacyjny.
+               - Co najmniej połowa pytań musi wprost sprawdzać i utrwalać struktury gramatyczne oraz niuanse leksykalne omówione w sekcji gramatycznej (Moduł 3) w nowych, zmiennych kontekstach zdaniowych.
+               - Pozostałe pytania powinny sprawdzać głębokie zrozumienie fabuły, implikacji oraz specyficznego słownictwa opowiadania.
+            4. Generator 4 do 6 losowych, niezwykle zróżnicowanych scenariuszy konwersacyjnych i dylematów (scenariosList) osadzonych bezpośrednio w realiach tego opowiadania, które skutecznie utrwalają nabytą wiedzę oraz nabytą gramatykę w zmiennych kontekstach.
+               - Scenariusze powinny obejmować:
+                 a) Odgrywanie ról (Role-play) z określonym celem komunikacyjnym (np. negocjacje, rozwiązywanie problemów z bohaterem, dylemat moralny).
+                 b) Symulowanie alternatywnego biegu zdarzeń lub dylematów moralnych i etycznych bohaterów.
+                 c) Dyskusję filozoficzną lub psychologiczną o motywach postępowania postaci.
+                 d) Ćwiczenie konkretnych reguł gramatycznych w symulacji życiowej (np. planowanie przyszłości z użyciem czasu przyszłego w realiach opowiadania).
+               - Każda instrukcja inicjująca dla AI (initialPromptInstruction) musi wprost instruować model, aby nakłaniał i korygował użytkownika w zakresie stosowania form gramatycznych i specyficznego słownictwa. Podaj unikalny tytuł scenariusza po polsku, opis po polsku oraz instrukcję inicjującą po angielsku (initialPromptInstruction).
+
+            BEZWZGLĘDNA ZASADA BEZPIECZEŃSTWA JSON (CRITICAL JSON INTEGRITY):
+            - Wygenerowana odpowiedź MUSI być perfekcyjnie poprawnym, czystym i dobrze sformatowanym obiektem JSON.
+            - W wartościach tekstowych (np. "initialPromptInstruction", "grammarExplanation", "translation") kategorycznie NIE używaj surowych, nieeskapowanych cudzysłowów podwójnych ("). Jeśli chcesz zacytować wypowiedź lub użyć cudzysłowu wewnątrz tekstu, używaj wyłącznie pojedynczych cudzysłowów (') lub eskapuj je za pomocą dwukrotnego ukośnika wstecznego i cudzysłowu (\").
+            - Kategorycznie zabrania się używania rzeczywistych, surowych znaków nowej linii wewnątrz wartości stringów w JSON. Jeśli chcesz dodać podział linii w tekście, użyj jawnego znaku \n.
+
             Zwróć odpowiedź jako czysty obiekt JSON o następującej strukturze:
             {
               "title": "Tytuł opowiadania w języku $language",
               "content": "Pełna treść opowiadania w języku $language",
-              "translation": "Tłumaczenie opowiadania na język polski"
+              "translation": "Tłumaczenie opowiadania na język polski (dopasowane akapitami, akapity oddzielone dwoma znakami nowej linii \n\n)",
+              "keyVocabularyList": [
+                {
+                  "word": "słówko w języku $language wyciągnięte bezpośrednio z tekstu",
+                  "translation": "polskie tłumaczenie",
+                  "partOfSpeech": "część mowy np. czasownik/rzeczownik",
+                  "contextSentence": "unikalne zdanie z opowiadania, w którym występuje to słowo",
+                  "contextSentenceTranslation": "polskie tłumaczenie tego zdania przykładowego"
+                }
+              ],
+              "grammarExplanation": "Wyjaśnienie gramatyki w kontekście po polsku...",
+              "comprehensionQuestionsList": [
+                {
+                  "question": "Pytanie w języku $language",
+                  "options": ["Opcja A", "Opcja B", "Opcja C"],
+                  "answerIndex": 0,
+                  "explanation": "Krótkie wyjaśnienie poprawnej odpowiedzi po polsku"
+                }
+              ],
+               "scenariosList": [
+                 {
+                   "title": "Tytuł scenariusza po polsku",
+                   "description": "Krótki opis scenariusza po polsku wyjaśniający kontekst i cel rozmowy",
+                   "initialPromptInstruction": "Detailed instructions in English for Gemini of how it should act as a tutor and how to start the discussion for this scenario specifically, using ONLY single quotes for nested quotes."
+                 }
+               ]
             }
         """.trimIndent()
 
@@ -575,7 +813,7 @@ object TutorAiService {
             contents = listOf(Content(parts = listOf(Part(text = prompt)))),
             generationConfig = GenerationConfig(
                 temperature = 0.8f,
-                maxOutputTokens = 1500,
+                maxOutputTokens = 4000,
                 responseMimeType = "application/json"
             )
         )
@@ -616,6 +854,223 @@ object TutorAiService {
     }
 
     /**
+     * Analyzes an existing story and generates the StoryLearning® methodology components (keyVocabularyList, grammarExplanation, comprehensionQuestionsList).
+     */
+    suspend fun analyzeStoryForStoryLearning(
+        title: String,
+        content: String,
+        language: String
+    ): GeneratedStoryResponse = withContext(Dispatchers.IO) {
+        val prompt = """
+            Przeanalizuj poniższe opowiadanie w języku $language i wyodrębnij elementy zgodne z metodologią StoryLearning® Olly'ego Richardsa:
+            
+            Tytuł: "$title"
+            Treść: "$content"
+            
+            WAŻNE ZASADY ANALIZY I STRUKTURY SŁOWNICTWA:
+            - Wymuś stosowanie wyłącznie krótszych, prostszych zdań w tłumaczeniu opowiadania w polu "translation" na język polski, dopasowując akapit do akapitu.
+            - Listę 4-6 kluczowych, ciekawych słówek lub zwrotów (keyVocabularyList) musisz wyciągnąć bezpośrednio z tekstu tego opowiadania.
+            - STRUKTURA SŁOWNICTWA: Każda pozycja musi opierać się na rozbiciu na pojedyncze zdanie z tekstu (contextSentence), w którym występuje to słowo, wraz z jego polskim tłumaczeniem (contextSentenceTranslation).
+            - ZASADA UNIKALNOŚCI: Żadne dwa słowa na liście nie mogą dzielić tego samego zdania przykładowego (contextSentence). Każde wybrane słówko musi posiadać unikalne zdanie przykładowe z tekstu opowiadania. Wykorzystaj strukturę unikalnych kluczy/Set do eliminacji duplikatów zdań przykładowych.
+            
+            Wygeneruj:
+            1. Listę 4-6 kluczowych słówek lub zwrotów (keyVocabularyList) spełniających powyższe zasady.
+            2. Wyjątkowo głębokie, pasjonujące i niezwykle rozbudowane wyjaśnienie gramatyczne po polsku (grammarExplanation) struktur gramatycznych, które pojawiły się naturalnie w opowiadaniu. Przyjmij profil zaawansowanego, prestiżowego i wysoce interaktywnego tutora językowego/lingwisty. Unikaj suchej teorii - odwołuj się bezpośrednio do cytatów z tekstu. Podziel to wyjaśnienie na czytelne sekcje:
+               - Temat lekcji (użyj nagłówka ###...)
+               - Wprowadzenie i kontekst w opowiadaniu
+               - Jak to wygląda w tekście (użyj konkretnych cytatów z opowiadania w cudzysłowach "...")
+               - Prosta i przejrzysta reguła (użyj punktów wypunktowanych - ...)
+               - Przykłady porównawcze (dodaj mnóstwo bogatych przykładów językowych z boku - minimum 3-4 kontrastowe zdania z polskim tłumaczeniem dla każdej omawianej reguły, aby uczeń w pełni zobaczył mechanizm w akcji!)
+               
+               DODATKOWO, dodaj dedykowaną, zaawansowaną sekcję głębokiej analizy słownictwa i ich polskiego tłumaczenia (Głęboki Kontekst Leksykalny):
+               - Słownictwo i Niuanse Kontekstowe (użyj nagłówka ### Słownictwo i Niuanse Kontekstowe)
+                 Dla minimum 4 kluczowych, ciekawych słów lub wyrażeń w tekście oraz ich polskich odpowiedników dodaj sekcję szczegółowo wyjaśniającą DLACZEGO danego słowa/wyrażenia użyto w tym konkretnym kontekście (analiza niuansów gramatycznych, rejestr oficjalny/potoczny/literacki/slang, alternatywne sformułowania w tym języku i ich odmienne zabarwienie semantyczne, a także dlaczego polskie tłumaczenie zostało sformułowane właśnie w ten sposób).
+               
+               Używaj pustych linii między akapitami, aby tekst był przejrzysty i nie zlewał się ze sobą.
+            3. Bogaty zestaw od 6 do 10 pytań sprawdzających zrozumienie tekstu oraz gramatykę (comprehensionQuestionsList) w języku $language, jednokrotnego wyboru (3-4 opcje), wraz z indeksem poprawnej odpowiedzi (0-indexed) i szczegółowym wyjaśnieniem po polsku (explanation). Odejdź od sztywnego limitu 3 pytań, aby zaoferować bogatszy zestaw weryfikacyjny.
+               - Co najmniej połowa pytań musi wprost sprawdzać i utrwalać struktury gramatyczne oraz niuanse leksykalne omówione w sekcji gramatycznej (Moduł 3) w nowych, zmiennych kontekstach zdaniowych.
+               - Pozostałe pytania powinny sprawdzać głębokie zrozumienie fabuły, implikacji oraz specyficznego słownictwa opowiadania.
+            4. Generator 4 do 6 losowych, niezwykle zróżnicowanych scenariuszy konwersacyjnych i dylematów (scenariosList) osadzonych bezpośrednio w realiach tego opowiadania, które skutecznie utrwalają nabytą wiedzę oraz nabytą gramatykę w zmiennych kontekstach.
+               - Scenariusze powinny obejmować:
+                 a) Odgrywanie ról (Role-play) z określonym celem komunikacyjnym (np. negocjacje, rozwiązywanie problemów z bohaterem, dylemat moralny).
+                 b) Symulowanie alternatywnego biegu zdarzeń lub dylematów moralnych i etycznych bohaterów.
+                 c) Dyskusję filozoficzną lub psychologiczną o motywach postępowania postaci.
+                 d) Ćwiczenie konkretnych reguł gramatycznych w symulacji życiowej (np. planowanie przyszłości z użyciem czasu przyszłego w realiach opowiadania).
+               - Każda instrukcja inicjująca dla AI (initialPromptInstruction) musi wprost instruować model, aby nakłaniał i korygował użytkownika w zakresie stosowania form gramatycznych i specyficznego słownictwa. Podaj unikalny tytuł scenariusza po polsku, opis po polsku oraz instrukcję inicjującą po angielsku (initialPromptInstruction).
+
+            BEZWZGLĘDNA ZASADA BEZPIECZEŃSTWA JSON (CRITICAL JSON INTEGRITY):
+            - Wygenerowana odpowiedź MUSI być perfekcyjnie poprawnym, czystym i dobrze sformatowanym obiektem JSON.
+            - W wartościach tekstowych (np. "initialPromptInstruction", "grammarExplanation", "translation") kategorycznie NIE używaj surowych, nieeskapowanych cudzysłowów podwójnych ("). Jeśli chcesz zacytować wypowiedź lub użyć cudzysłowu wewnątrz tekstu, używaj wyłącznie pojedynczych cudzysłowów (') lub eskapuj je za pomocą dwukrotnego ukośnika wstecznego i cudzysłowu (\").
+            - Kategorycznie zabrania się używania rzeczywistych, surowych znaków nowej linii wewnątrz wartości stringów w JSON. Jeśli chcesz dodać podział linii w tekście, użyj jawnego znaku \n.
+
+            Zwróć odpowiedź jako czysty obiekt JSON o następującej strukturze:
+            {
+              "title": "$title",
+              "content": "$content",
+              "translation": "Tłumaczenie opowiadania na język polski (dopasowane akapitami, akapity oddzielone dwoma znakami nowej linii \n\n)",
+              "keyVocabularyList": [
+                {
+                  "word": "słówko w języku $language wyciągnięte bezpośrednio z tekstu",
+                  "translation": "polskie tłumaczenie",
+                  "partOfSpeech": "część mowy np. czasownik/rzeczownik",
+                  "contextSentence": "unikalne zdanie z opowiadania, w którym występuje to słowo",
+                  "contextSentenceTranslation": "polskie tłumaczenie tego zdania przykładowego"
+                }
+              ],
+              "grammarExplanation": "Wyjaśnienie gramatyki w kontekście po polsku...",
+              "comprehensionQuestionsList": [
+                {
+                  "question": "Pytanie w języku $language",
+                  "options": ["Opcja A", "Opcja B", "Opcja C"],
+                  "answerIndex": 0,
+                  "explanation": "Krótkie wyjaśnienie poprawnej odpowiedzi po polsku"
+                }
+              ],
+               "scenariosList": [
+                 {
+                   "title": "Tytuł scenariusza po polsku",
+                   "description": "Krótki opis scenariusza po polsku wyjaśniający kontekst i cel rozmowy",
+                   "initialPromptInstruction": "Detailed instructions in English for Gemini of how it should act as a tutor and how to start the discussion for this scenario specifically, using ONLY single quotes for nested quotes."
+                 }
+               ]
+            }
+        """.trimIndent()
+
+        val request = GeminiRequest(
+            contents = listOf(Content(parts = listOf(Part(text = prompt)))),
+            generationConfig = GenerationConfig(
+                temperature = 0.5f,
+                maxOutputTokens = 4000,
+                responseMimeType = "application/json"
+            )
+        )
+
+        try {
+            val apiKey = GeminiClient.getApiKey()
+            if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+                return@withContext GeneratedStoryResponse(title, content, "Skonfiguruj klucz API Gemini.")
+            }
+
+            val response = callGeminiWithFallback(apiKey, request)
+            val jsonText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
+            if (jsonText != null) {
+                storyAdapter.fromJson(jsonText) ?: GeneratedStoryResponse(title, content, "")
+            } else {
+                GeneratedStoryResponse(title, content, "")
+            }
+        } catch (e: Exception) {
+            Log.e("TutorAiService", "analyzeStoryForStoryLearning failed", e)
+            GeneratedStoryResponse(title, content, "")
+        }
+    }
+
+    /**
+     * Dynamically generates extra scenarios and more comprehension questions for consolidation.
+     */
+    suspend fun generateMoreQuestionsAndScenarios(
+        title: String,
+        content: String,
+        grammarExplanation: String,
+        language: String,
+        difficulty: String
+    ): GeneratedStoryResponse = withContext(Dispatchers.IO) {
+        val prompt = """
+            Jesteś wybitnym lingwistą i ekspertem ds. dydaktyki językowej. Na podstawie poniższego opowiadania w języku $language (poziom $difficulty):
+            
+            Tytuł: "$title"
+            Treść: "$content"
+            Gramatyka omówiona w lekcji: "$grammarExplanation"
+            
+            Wygeneruj dodatkowe, wyjątkowe materiały konsolidacyjne (Scenario & Question Engine):
+            
+            1. Bogaty zestaw od 6 do 10 NOWYCH, unikalnych pytań sprawdzających zrozumienie tekstu oraz gramatykę (comprehensionQuestionsList) w języku $language, jednokrotnego wyboru (3-4 opcje), wraz z indeksem poprawnej odpowiedzi (0-indexed) i szczegółowym wyjaśnieniem po polsku (explanation).
+               - Co najmniej połowa pytań musi wprost weryfikować opanowanie i poprawne stosowanie struktur gramatycznych oraz niuansów leksykalnych omówionych w lekcji w zupełnie nowych, zmiennych zdaniach.
+               - Pytania powinny weryfikować głębokie zrozumienie tekstu, motywów bohaterów, a także poboczne szczegóły fabularne.
+            
+            2. Generator 4 do 6 losowych, niezwykle zróżnicowanych scenariuszy konwersacyjnych i dylematów (scenariosList) osadzonych bezpośrednio w realiach tego opowiadania, które skutecznie utrwalają nabytą wiedzę oraz nabytą gramatykę w zmiennych kontekstach.
+               - Scenariusze powinny obejmować:
+                 a) Odgrywanie ról (Role-play) z określonym celem komunikacyjnym (np. negocjacje, rozwiązywanie problemów z bohaterem, dylemat moralny).
+                 b) Symulowanie alternatywnego biegu zdarzeń lub dylematów moralnych i etycznych bohaterów.
+                 c) Dyskusję filozoficzną lub psychologiczną o motywach postępowania postaci.
+                 d) Ćwiczenie konkretnych reguł gramatycznych w symulacji życiowej (np. planowanie przyszłości z użyciem czasu przyszłego w realiach opowiadania).
+               - Każdy scenariusz musi zawierać:
+                 - Tytuł po polsku (title)
+                 - Opis po polsku (description) - jak najbardziej barwny i motywujący do rozmowy
+                 - Instrukcję inicjującą po angielsku dla modelu Gemini (initialPromptInstruction), która instruuje model, jak ma odgrywać rolę (np. partnera w dyskusji, antagonistę, doradcę) i aktywnie poprawiać błędy gramatyczno-leksykalne użytkownika. Używaj TYLKO pojedynczych cudzysłowów (') dla wewnętrznych cytatów.
+
+            BEZWZGLĘDNA ZASADA BEZPIECZEŃSTWA JSON (CRITICAL JSON INTEGRITY):
+            - Wygenerowana odpowiedź MUSI być perfekcyjnie poprawnym, czystym i dobrze sformatowanym obiektem JSON.
+            - W wartościach tekstowych (np. "initialPromptInstruction", "explanation") kategorycznie NIE używaj surowych, nieeskapowanych cudzysłowów podwójnych ("). Jeśli chcesz zacytować wypowiedź lub użyć cudzysłowu wewnątrz tekstu, używaj wyłącznie pojedynczych cudzysłowów (') lub eskapuj je za pomocą dwukrotnego ukośnika wstecznego i cudzysłowu (\\\").
+            - Kategorycznie zabrania się używania rzeczywistych, surowych znaków nowej linii wewnątrz wartości stringów w JSON. Jeśli chcesz dodać podział linii w tekście, użyj jawnego znaku \\n.
+
+            Zwróć odpowiedź jako czysty obiekt JSON o następującej strukturze:
+            {
+              "title": "$title",
+              "content": "$content",
+              "translation": "",
+              "comprehensionQuestionsList": [
+                {
+                  "question": "Nowe pytanie w języku $language",
+                  "options": ["Opcja A", "Opcja B", "Opcja C"],
+                  "answerIndex": 0,
+                  "explanation": "Szczegółowe wyjaśnienie poprawnej odpowiedzi po polsku w odniesieniu do reguły gramatycznej"
+                }
+              ],
+              "scenariosList": [
+                {
+                  "title": "Tytuł scenariusza po polsku",
+                  "description": "Krótki opis scenariusza po polsku wyjaśniający kontekst i cel rozmowy",
+                  "initialPromptInstruction": "Detailed instructions in English for Gemini of how it should act as a tutor and how to start the discussion for this scenario specifically, using ONLY single quotes for nested quotes."
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val request = GeminiRequest(
+            contents = listOf(Content(parts = listOf(Part(text = prompt)))),
+            generationConfig = GenerationConfig(
+                temperature = 0.85f,
+                maxOutputTokens = 3500,
+                responseMimeType = "application/json"
+            )
+        )
+
+        try {
+            val apiKey = GeminiClient.getApiKey()
+            if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+                return@withContext GeneratedStoryResponse(
+                    title = title,
+                    content = content,
+                    translation = ""
+                )
+            }
+
+            val response = callGeminiWithFallback(apiKey, request)
+            val jsonText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
+            if (jsonText != null) {
+                storyAdapter.fromJson(jsonText) ?: GeneratedStoryResponse(
+                    title = title,
+                    content = content,
+                    translation = ""
+                )
+            } else {
+                GeneratedStoryResponse(
+                    title = title,
+                    content = content,
+                    translation = ""
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("TutorAiService", "generateMoreQuestionsAndScenarios failed", e)
+            GeneratedStoryResponse(
+                title = title,
+                content = content,
+                translation = ""
+            )
+        }
+    }
+
+    /**
      * Translates a single word or phrase within its sentence context, returning detailed analysis.
      */
     suspend fun translateSingleWord(
@@ -626,13 +1081,15 @@ object TutorAiService {
         val prompt = """
             Przetłumacz słowo lub frazę: "$word" występujące w następującym zdaniu: "$sentenceContext" z języka: $language na język polski.
             Zwróć uwagę na kontekst całego zdania, aby tłumaczenie było precyzyjne.
+            Przyjmij rolę zaawansowanego tutora językowego i przeanalizuj głęboki kontekst użycia.
             
             Zwróć odpowiedź jako czysty obiekt JSON o następującej strukturze:
             {
               "translation": "Główne polskie tłumaczenie słowa/frazy dopasowane do podanego kontekstu",
               "partOfSpeech": "Część mowy po polsku (np. rzeczownik, czasownik, przymiotnik, idiom)",
               "polishExplanation": "Krótkie (1 zdanie) wyjaśnienie znaczenia lub niuansu gramatycznego po polsku",
-              "alternativeMeanings": ["alternatywne znaczenie 1", "alternatywne znaczenie 2"]
+              "alternativeMeanings": ["alternatywne znaczenie 1", "alternatywne znaczenie 2"],
+              "contextUsageExplanation": "Zaawansowane wyjaśnienie tutora: dlaczego dokładnie ten wyraz/zwrot został użyty w tym zdaniu i kontekście, jakie niesie ze sobą niuanse gramatyczne, jaki to rejestr (oficjalny, potoczny, literacki) oraz jakie są alternatywy dla niego w tym samym znaczeniu w języku obcym i czym się od niego różnią."
             }
         """.trimIndent()
 
@@ -718,6 +1175,44 @@ object TutorAiService {
         } catch (e: Exception) {
             Log.e("TutorAiService", "translateSentenceToPolish failed", e)
             "Błąd połączenia"
+        }
+    }
+
+    suspend fun getPronunciationTip(
+        sentence: String,
+        language: String
+    ): String = withContext(Dispatchers.IO) {
+        val prompt = """
+            Jesteś profesjonalnym trenerem wymowy i native speakerem języka $language. 
+            Przeanalizuj poniższe zdanie i podaj krótki, konkretny, bardzo praktyczny i motywujący poradnik dotyczący wymowy dla polskiego ucznia.
+            
+            ZASADY SPECJALNE:
+            1. Pisz wyłącznie w języku polskim.
+            2. Twoja wypowiedź musi być krótka i zwięzła (maksymalnie 2-3 zdania).
+            3. Wskaż 1-2 najtrudniejsze dźwięki w tym zdaniu i wytłumacz, jak je poprawnie wypowiedzieć (np. jak ułożyć język lub usta, co zaakcentować).
+            4. Nie używaj skomplikowanych symboli fonetycznych IPA, chyba że są bardzo proste. Zamiast tego używaj intuicyjnego zapisu przybliżonego.
+            
+            Zdanie do analizy wymowy: "$sentence"
+        """.trimIndent()
+
+        val request = GeminiRequest(
+            contents = listOf(Content(parts = listOf(Part(text = prompt)))),
+            generationConfig = GenerationConfig(
+                temperature = 0.5f,
+                maxOutputTokens = 300
+            )
+        )
+
+        try {
+            val apiKey = GeminiClient.getApiKey()
+            if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+                return@withContext "Skonfiguruj klucz API w ustawieniach (Goals), aby otrzymać indywidualne wskazówki od Trenera AI!"
+            }
+            val response = callGeminiWithFallback(apiKey, request)
+            response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text?.trim() ?: "Błąd generowania wskazówek."
+        } catch (e: Exception) {
+            Log.e("TutorAiService", "getPronunciationTip failed", e)
+            "Błąd połączenia z serwerem AI. Sprawdź swój klucz API w zakładce Goals."
         }
     }
 
@@ -887,10 +1382,38 @@ object TutorAiService {
 }
 
 @JsonClass(generateAdapter = true)
+data class StoryVocabularyItem(
+    val word: String,
+    val translation: String,
+    val partOfSpeech: String,
+    val contextSentence: String,
+    val contextSentenceTranslation: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StoryComprehensionQuestion(
+    val question: String,
+    val options: List<String>,
+    val answerIndex: Int,
+    val explanation: String
+)
+
+@JsonClass(generateAdapter = true)
+data class StoryScenario(
+    val title: String,
+    val description: String,
+    val initialPromptInstruction: String
+)
+
+@JsonClass(generateAdapter = true)
 data class GeneratedStoryResponse(
     val title: String,
     val content: String,
-    val translation: String
+    val translation: String,
+    val keyVocabularyList: List<StoryVocabularyItem>? = null,
+    val grammarExplanation: String? = null,
+    val comprehensionQuestionsList: List<StoryComprehensionQuestion>? = null,
+    val scenariosList: List<StoryScenario>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -898,7 +1421,8 @@ data class WordTranslationResponse(
     val translation: String,
     val partOfSpeech: String,
     val polishExplanation: String,
-    val alternativeMeanings: List<String>
+    val alternativeMeanings: List<String>,
+    val contextUsageExplanation: String? = null
 )
 
 @JsonClass(generateAdapter = true)
